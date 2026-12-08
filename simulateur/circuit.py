@@ -420,9 +420,9 @@ def resoudre(montage: Montage, vitesses: dict[int, float] | None = None,
             continue
         courant_cc = abs(fem) / batterie.r_interne if batterie.r_interne > 0 else float("inf")
         if courant_cc > 0 and abs(courant) >= SEUIL_COURT_CIRCUIT * courant_cc:
+            intensite = f"{abs(courant):.1f}".replace(".", ",")
             resultat.erreurs.append(
-                f"Court-circuit : {batterie.libelle} débite {abs(courant):.1f} A "
-                f"sans charge suffisante.")
+                f"Court-circuit : {batterie.libelle} débite {intensite} A sans charge suffisante.")
         elif branchee and abs(courant) < COURANT_NUL:
             resultat.avertissements.append(
                 f"Circuit ouvert : {batterie.libelle} ne débite aucun courant.")

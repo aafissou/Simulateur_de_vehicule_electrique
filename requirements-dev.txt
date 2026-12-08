@@ -1,0 +1,2 @@
+-r requirements.txt
+pillow>=10.0   # outils/gif_demo.py uniquement

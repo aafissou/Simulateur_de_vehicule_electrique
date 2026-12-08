@@ -65,7 +65,23 @@ m · dv/dt = F_motrice − m·g·(Crr·cos θ + sin θ) − ½·ρ·Cx·S·v²
   du terrain `h(x)` (plat, pente réglable, bosses). Plus simple, testable, et les équations
   apparaissent directement dans le README. Pymunk reste une extension possible.
 
-## 4. Organisation du code
+## 4. Choix ajoutés pendant le développement
+
+- **Batterie** : `E = V·(0,85 + 0,15·q)`, puis chute linéaire jusqu'à 0 sur les derniers
+  2 % de charge (pas de saut brusque, le véhicule s'arrête quand elle est vide).
+  Capacité par défaut 0,5 A·h, pour une autonomie de quelques minutes en démonstration.
+- **Moteur sans roue** : son rotor (inertie 1e-3 kg·m²) accélère seul jusqu'à sa vitesse
+  à vide ; le courant retombe presque à zéro, comme un vrai moteur sans charge.
+- **Courant dans les fils** : les fils étant idéaux, la MNA ne donne pas leur courant.
+  On résout la loi des nœuds sur le réseau de fils de chaque nœud (moindres carrés,
+  norme minimale si des fils forment une boucle). Sert uniquement à l'affichage.
+- **Modification pendant la simulation** : ajouter un fil ou un composant ne remet pas
+  le véhicule à zéro (`Simulation.relire_montage`) ; seul « Réinitialiser » le fait.
+- **Erreurs / avertissements** : un court-circuit ou un système insoluble est une
+  *erreur* (résultat non valide) ; borne libre, circuit ouvert et batterie vide sont des
+  *avertissements*. Dans tous les cas la simulation continue sans exception.
+
+## 5. Organisation du code
 
 Package `simulateur/` avec les modules du cahier des charges, plus deux modules
 utilitaires :
@@ -78,7 +94,7 @@ utilitaires :
 - `editeur.py`, `affichage.py` : interface pygame
 - `main.py` (racine) : point d'entrée
 
-## 5. Plan de développement (un push par étape)
+## 6. Plan de développement (un push par étape)
 
 | # | Étape |
 |---|---|
