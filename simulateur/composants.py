@@ -97,6 +97,10 @@ class Interrupteur(Composant):
         self.NOMS_BORNES = ("a", "b")
         self.TYPE = "interrupteur"
 
+    def basculer(self) -> None:
+        """Ouvre l'interrupteur s'il est fermé, et inversement."""
+        self.ferme = not self.ferme
+
 
 @dataclass
 class Resistance(Composant):

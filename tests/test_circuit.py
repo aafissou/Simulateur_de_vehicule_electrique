@@ -2,8 +2,8 @@
 
 import pytest
 
-from simulateur.circuit import resoudre
-from simulateur.composants import Batterie, Borne, Montage, Resistance
+from simulateur.circuit import luminosite, puissance, resoudre
+from simulateur.composants import Batterie, Borne, Interrupteur, Lampe, Montage, Resistance
 
 
 def B(composant, nom):
@@ -201,3 +201,70 @@ def test_deux_circuits_independants():
     assert res.valide
     assert res.courant(b1.id) == pytest.approx(2.0)
     assert res.courant(b2.id) == pytest.approx(2.0)
+
+
+# ------------------------------------------------------------------------------------
+# Interrupteur et lampe
+# ------------------------------------------------------------------------------------
+
+
+def circuit_batterie_interrupteur_lampe(ferme):
+    m = Montage()
+    bat = batterie_ideale(m)
+    inter = m.ajouter(Interrupteur(ferme=ferme))
+    lampe = m.ajouter(Lampe(resistance=12.0, puissance_nominale=12.0))
+    m.relier(B(bat, "+"), B(inter, "a"))
+    m.relier(B(inter, "b"), B(lampe, "a"))
+    m.relier(B(lampe, "b"), B(bat, "-"))
+    return m, bat, inter, lampe
+
+
+def test_interrupteur_ferme_laisse_passer_le_courant():
+    m, bat, inter, lampe = circuit_batterie_interrupteur_lampe(ferme=True)
+    res = resoudre(m)
+    assert res.valide
+    assert res.courant(lampe.id) == pytest.approx(1.0, rel=1e-3)   # 12 / (12 + 0,001)
+    assert res.courant(inter.id) == pytest.approx(1.0, rel=1e-3)
+    assert puissance(lampe, res) == pytest.approx(12.0, rel=1e-3)
+    assert luminosite(lampe, res) == pytest.approx(1.0, rel=1e-3)
+
+
+def test_interrupteur_ouvert_coupe_le_courant():
+    m, bat, inter, lampe = circuit_batterie_interrupteur_lampe(ferme=False)
+    res = resoudre(m)
+    assert res.valide
+    assert res.courant(bat.id) == pytest.approx(0.0)
+    assert res.courant(lampe.id) == pytest.approx(0.0)
+    assert luminosite(lampe, res) == 0.0
+    assert any("Circuit ouvert" in msg for msg in res.avertissements)
+    # Tout le potentiel se retrouve aux bornes de l'interrupteur ouvert
+    assert res.tension(B(inter, "a")) - res.tension(B(inter, "b")) == pytest.approx(12.0)
+
+
+def test_basculer_interrupteur():
+    m, bat, inter, lampe = circuit_batterie_interrupteur_lampe(ferme=False)
+    inter.basculer()
+    assert resoudre(m).courant(lampe.id) == pytest.approx(1.0, rel=1e-3)
+    inter.basculer()
+    assert resoudre(m).courant(lampe.id) == pytest.approx(0.0)
+
+
+def test_lampe_sous_alimentee_brille_moins():
+    m = Montage()
+    bat = batterie_ideale(m, tension=6.0)
+    lampe = m.ajouter(Lampe(resistance=12.0, puissance_nominale=12.0))
+    m.relier(B(bat, "+"), B(lampe, "a"))
+    m.relier(B(lampe, "b"), B(bat, "-"))
+    res = resoudre(m)
+    assert luminosite(lampe, res) == pytest.approx(0.25)            # P = 36 / 12 = 3 W
+
+
+def test_interrupteur_ferme_directement_sur_batterie_est_un_court_circuit():
+    m = Montage()
+    bat = m.ajouter(Batterie(tension=12.0, r_interne=0.05))
+    inter = m.ajouter(Interrupteur(ferme=True))
+    m.relier(B(bat, "+"), B(inter, "a"))
+    m.relier(B(inter, "b"), B(bat, "-"))
+    res = resoudre(m)
+    assert not res.valide
+    assert any("Court-circuit" in e for e in res.erreurs)

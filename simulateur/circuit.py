@@ -25,7 +25,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .composants import Batterie, Borne, Composant, Montage, Resistance
+from .composants import Batterie, Borne, Composant, Interrupteur, Lampe, Montage, Resistance
+
+# Résistance d'un interrupteur fermé (Ω). Ouvert, il est simplement retiré du circuit.
+R_INTERRUPTEUR_FERME = 1e-3
 
 
 # --------------------------------------------------------------------------------------
@@ -91,8 +94,14 @@ def branche_du_composant(composant: Composant, noeud_de_borne: dict[Borne, int])
     n = {b.nom: noeud_de_borne[b] for b in composant.bornes}
     if isinstance(composant, Batterie):
         return Branche(composant.id, n["-"], n["+"], composant.r_interne, composant.tension)
-    if isinstance(composant, Resistance):
+    if isinstance(composant, (Resistance, Lampe)):
         return Branche(composant.id, n["a"], n["b"], composant.resistance)
+    if isinstance(composant, Interrupteur):
+        # Ouvert : aucune branche, donc aucun courant (et pas de résistance géante qui
+        # dégraderait le conditionnement de la matrice).
+        if not composant.ferme:
+            return None
+        return Branche(composant.id, n["a"], n["b"], R_INTERRUPTEUR_FERME)
     return None
 
 
@@ -238,6 +247,19 @@ def resoudre_branches(branches: list[Branche], nb_noeuds: int,
         if br.id_composant not in ids_mna:
             courants[br.id_composant] = float((potentiels[br.a] - potentiels[br.b]) / br.resistance)
     return potentiels, courants
+
+
+def puissance(composant: Composant, resultat: ResultatCircuit) -> float:
+    """Puissance dissipée (W) par une résistance ou une lampe : P = R·I²."""
+    r = getattr(composant, "resistance", 0.0)
+    return r * resultat.courant(composant.id) ** 2
+
+
+def luminosite(lampe: Lampe, resultat: ResultatCircuit) -> float:
+    """Luminosité de la lampe entre 0 (éteinte) et 1 (puissance nominale atteinte)."""
+    if lampe.puissance_nominale <= 0:
+        return 0.0
+    return min(1.0, puissance(lampe, resultat) / lampe.puissance_nominale)
 
 
 def bornes_libres(montage: Montage) -> list[Borne]:
