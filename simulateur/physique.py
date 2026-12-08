@@ -74,7 +74,7 @@ class Terrain:
 
 @dataclass
 class ParametresVehicule:
-    masse: float = 150.0        # kg
+    masse: float = 60.0         # kg
     crr: float = 0.015          # coefficient de résistance au roulement
     cx_s: float = 0.5           # m²
     rayon_roue: float = 0.3     # m

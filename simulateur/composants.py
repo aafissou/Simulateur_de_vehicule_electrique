@@ -134,7 +134,7 @@ class MoteurDC(Composant):
     Bornes : « + » et « - ».
     """
 
-    r_induit: float = 0.5          # Ω
+    r_induit: float = 0.2          # Ω
     k: float = 0.05                # V·s/rad (= N·m/A)
 
     def __post_init__(self) -> None:
@@ -146,7 +146,7 @@ class MoteurDC(Composant):
 class Chassis(Composant):
     """Châssis : porte la masse du véhicule et les paramètres mécaniques globaux."""
 
-    masse: float = 150.0           # kg
+    masse: float = 60.0            # kg (petit kart)
     crr: float = 0.015             # coefficient de résistance au roulement
     cx_s: float = 0.5              # m² (coefficient de traînée × surface frontale)
 

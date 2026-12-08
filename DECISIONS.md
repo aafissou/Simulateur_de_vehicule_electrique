@@ -42,10 +42,16 @@ sert pour le couple et la force contre-électromotrice (cohérence énergétique
 |---|---|---|
 | Rapport de réduction | `n` | 10 |
 | Rayon de roue | `r` | 0,3 m |
-| Masse du véhicule | `m` | 150 kg |
+| Masse du véhicule | `m` | 60 kg |
 | Coefficient de roulement | `Crr` | 0,015 |
 | Surface × coefficient de traînée | `Cx·S` | 0,5 m² |
 | Masse volumique de l'air | `ρ` | 1,2 kg/m³ |
+| Résistance d'induit du moteur | `R_a` | 0,2 Ω |
+| Constante du moteur | `k` | 0,05 V·s/rad |
+| Batterie | `V`, `R_int` | 12 V, 0,05 Ω |
+
+Ces valeurs correspondent à un petit kart : environ 1,2 m/s² au démarrage et une vitesse
+à vide de `V/k · r/n` = 7,2 m/s (≈ 26 km/h).
 
 Équations :
 
