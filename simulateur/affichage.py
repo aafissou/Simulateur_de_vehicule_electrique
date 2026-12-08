@@ -236,3 +236,128 @@ def dessiner_zone(surface: pygame.Surface, zone, titre: str | None = None) -> No
     pygame.draw.rect(surface, config.COULEUR_BORD, zone, 1)
     if titre:
         texte(surface, titre, (zone[0] + 8, zone[1] + 6), config.COULEUR_TEXTE_DISCRET, 18)
+
+
+# --------------------------------------------------------------------------------------
+# Boutons
+# --------------------------------------------------------------------------------------
+
+class Bouton:
+    """Bouton rectangulaire de la barre d'outils."""
+
+    def __init__(self, rect, libelle: str, action, actif=lambda: True) -> None:
+        self.rect = pygame.Rect(rect)
+        self.libelle = libelle
+        self.action = action        # fonction appelée au clic
+        self.actif = actif          # fonction : le bouton est-il cliquable ?
+
+    def contient(self, pos) -> bool:
+        return self.rect.collidepoint(pos)
+
+    def cliquer(self) -> None:
+        if self.actif():
+            self.action()
+
+    def dessiner(self, surface: pygame.Surface, survole: bool = False) -> None:
+        actif = self.actif()
+        fond = config.COULEUR_BORD if (survole and actif) else config.COULEUR_ZONE
+        pygame.draw.rect(surface, fond, self.rect, border_radius=6)
+        pygame.draw.rect(surface, config.COULEUR_BORD, self.rect, 1, border_radius=6)
+        couleur = config.COULEUR_TEXTE if actif else config.COULEUR_TEXTE_DISCRET
+        texte(surface, self.libelle, self.rect.center, couleur, 20, centre=True)
+
+
+# --------------------------------------------------------------------------------------
+# Vue de la route
+# --------------------------------------------------------------------------------------
+
+PIXELS_PAR_METRE = 30
+COULEUR_CIEL = (36, 42, 56)
+COULEUR_SOL = (70, 85, 60)
+COULEUR_ROUTE = (110, 110, 115)
+COULEUR_CAISSE = (80, 130, 200)
+
+
+def dessiner_route(surface: pygame.Surface, zone, simulation) -> None:
+    """Vue de côté : le terrain défile, la caméra suit le véhicule."""
+    zone = pygame.Rect(zone)
+    ancien_clip = surface.get_clip()
+    surface.set_clip(zone)
+    pygame.draw.rect(surface, COULEUR_CIEL, zone)
+
+    terrain = simulation.terrain
+    x_vehicule = simulation.position
+    h_vehicule = terrain.hauteur(x_vehicule)
+    base_y = zone.y + zone.height * 0.62     # hauteur écran du véhicule
+    centre_x = zone.x + zone.width * 0.35
+
+    def ecran(x: float, h: float) -> tuple[float, float]:
+        return (centre_x + (x - x_vehicule) * PIXELS_PAR_METRE,
+                base_y - (h - h_vehicule) * PIXELS_PAR_METRE)
+
+    # Sol
+    x_min = x_vehicule - (centre_x - zone.x) / PIXELS_PAR_METRE - 1
+    x_max = x_vehicule + (zone.right - centre_x) / PIXELS_PAR_METRE + 1
+    nb = 120
+    profil = [ecran(x_min + (x_max - x_min) * i / nb, terrain.hauteur(x_min + (x_max - x_min) * i / nb))
+              for i in range(nb + 1)]
+    pygame.draw.polygon(surface, COULEUR_SOL, profil + [(zone.right + 10, zone.bottom + 10),
+                                                        (zone.x - 10, zone.bottom + 10)])
+    pygame.draw.lines(surface, COULEUR_ROUTE, False, profil, 4)
+
+    # Repères de distance tous les 5 m
+    premier = math.ceil(x_min / 5) * 5
+    for x in range(int(premier), int(x_max) + 1, 5):
+        px, py = ecran(x, terrain.hauteur(x))
+        pygame.draw.line(surface, config.COULEUR_TEXTE_DISCRET, (px, py), (px, py + 10), 2)
+        texte(surface, f"{x} m", (px, py + 20), config.COULEUR_TEXTE_DISCRET, 16, centre=True)
+
+    if simulation.vehicule is None:
+        texte(surface, "Ajoutez un châssis et une roue pour que le véhicule roule.",
+              (zone.centerx, zone.y + 40), config.COULEUR_AVERTISSEMENT, 22, centre=True)
+    else:
+        _dessiner_vehicule(surface, simulation, ecran)
+
+    # Indicateurs
+    v = simulation.vitesse
+    texte(surface, f"v = {nombre(v * 3.6, 1)} km/h   x = {nombre(x_vehicule, 1)} m   "
+                   f"t = {nombre(simulation.temps, 1)} s   pente = {nombre(terrain.pente_deg, 0)}°",
+          (zone.x + 10, zone.y + 8), config.COULEUR_TEXTE, 20)
+    surface.set_clip(ancien_clip)
+    pygame.draw.rect(surface, config.COULEUR_BORD, zone, 1)
+
+
+def _dessiner_vehicule(surface, simulation, ecran) -> None:
+    vehicule = simulation.vehicule
+    terrain = simulation.terrain
+    x = vehicule.etat.x
+    r = max(0.15, min(0.6, vehicule.params.rayon_roue))   # rayon dessiné (borné pour rester lisible)
+    empattement = 1.6
+    theta = terrain.angle(x)
+    cos_t, sin_t = math.cos(theta), math.sin(theta)
+
+    roues = []
+    for dx in (-empattement / 2, empattement / 2):
+        xr = x + dx * cos_t
+        roues.append((xr, terrain.hauteur(xr) + r))
+
+    # Caisse : rectangle incliné posé sur les roues
+    milieu_x = (roues[0][0] + roues[1][0]) / 2
+    milieu_h = (roues[0][1] + roues[1][1]) / 2
+    def point(avant: float, haut: float):
+        return ecran(milieu_x + avant * cos_t - haut * sin_t, milieu_h + avant * sin_t + haut * cos_t)
+    caisse = [point(-1.1, 0.05), point(1.1, 0.05), point(1.0, 0.55), point(-0.6, 0.75), point(-1.1, 0.55)]
+    pygame.draw.polygon(surface, COULEUR_CAISSE, caisse)
+    pygame.draw.polygon(surface, (40, 70, 120), caisse, 2)
+
+    # Roues avec un rayon qui tourne pour visualiser la rotation
+    angle_roue = -x / vehicule.params.rayon_roue
+    for xr, hr in roues:
+        centre = ecran(xr, hr)
+        rayon_px = r * PIXELS_PAR_METRE
+        pygame.draw.circle(surface, (30, 30, 32), centre, rayon_px)
+        pygame.draw.circle(surface, (160, 160, 165), centre, rayon_px, 2)
+        for k in range(3):
+            a = angle_roue + k * 2 * math.pi / 3
+            fin = (centre[0] + rayon_px * 0.8 * math.cos(a), centre[1] + rayon_px * 0.8 * math.sin(a))
+            pygame.draw.line(surface, (160, 160, 165), centre, fin, 2)

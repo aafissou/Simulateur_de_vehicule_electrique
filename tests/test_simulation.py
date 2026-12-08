@@ -177,3 +177,25 @@ def test_reinitialiser_recharge_la_batterie():
     sim.avancer(5.0)
     sim.reinitialiser()
     assert sim.charge(bat) == 1.0
+
+
+def test_relire_montage_conserve_l_etat_du_vehicule():
+    m, bat, inter, mot = vehicule_de_base()
+    sim = Simulation(m)
+    sim.avancer(3.0)
+    x, v = sim.position, sim.vitesse
+    nouvelle = m.ajouter(Batterie(x=700, y=100))
+    sim.relire_montage()
+    assert (sim.position, sim.vitesse) == (x, v)
+    assert sim.charge(nouvelle) == 1.0
+    assert sim.charge(bat) < 1.0
+
+
+def test_relire_montage_apres_suppression_du_chassis():
+    m, *_ = vehicule_de_base()
+    sim = Simulation(m)
+    sim.avancer(1.0)
+    m.supprimer(m.de_type(Chassis)[0].id)
+    sim.relire_montage()
+    assert sim.vehicule is None
+    sim.avancer(1.0)                       # pas de plantage

@@ -48,6 +48,13 @@ class Terrain:
     pente_deg: float = 0.0
     bosses: list[Bosse] = field(default_factory=list)
 
+    @staticmethod
+    def bosses_par_defaut() -> list[Bosse]:
+        """Quelques bosses et creux répartis sur les 200 premiers mètres."""
+        return [Bosse(15, 0.4, 2.0), Bosse(35, 0.8, 4.0), Bosse(55, -0.5, 3.0),
+                Bosse(80, 1.2, 6.0), Bosse(110, 0.5, 2.5), Bosse(140, 1.5, 8.0),
+                Bosse(175, -0.8, 5.0)]
+
     def hauteur(self, x: float) -> float:
         """Altitude de la route (m) à l'abscisse x."""
         h = x * math.tan(math.radians(self.pente_deg))

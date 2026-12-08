@@ -1,39 +1,123 @@
-"""Point d'entrée : fenêtre pygame et boucle principale de l'application."""
+"""Point d'entrée : fenêtre pygame et boucle principale de l'application.
+
+Organisation de l'écran (voir `config.py`) :
+  - barre d'outils en haut : Lancer / Pause / Réinitialiser, pente, bosses ;
+  - à gauche la palette, au centre le plan de montage, à droite les propriétés ;
+  - en bas la vue de la route et les graphiques.
+"""
 
 import pygame
 
-from simulateur import config
+from simulateur import affichage, config
 from simulateur.composants import Montage
 from simulateur.editeur import Editeur
+from simulateur.physique import Terrain
+from simulateur.simulation import Simulation
+
+PENTE_MAX = 15.0   # degrés
 
 
 class Application:
-    def __init__(self) -> None:
+    def __init__(self, montage: Montage | None = None, terrain: Terrain | None = None) -> None:
         pygame.init()
         self.ecran = pygame.display.set_mode((config.LARGEUR_FENETRE, config.HAUTEUR_FENETRE))
         pygame.display.set_caption(config.TITRE)
         self.horloge = pygame.time.Clock()
-        self.montage = Montage()
+        self.montage = montage or Montage()
+        self.simulation = Simulation(self.montage, terrain or Terrain())
         self.editeur = Editeur(self.montage)
+        self.en_marche = False
         self.en_cours = True
+        self.souris = (0, 0)
+        self.boutons = self._creer_boutons()
 
-    def gerer_evenements(self) -> None:
-        for ev in pygame.event.get():
-            if ev.type == pygame.QUIT:
-                self.en_cours = False
-            else:
-                self.editeur.gerer_evenement(ev)
+    # ---- Barre d'outils --------------------------------------------------------------
+
+    def _creer_boutons(self) -> list[affichage.Bouton]:
+        y, h = 7, 30
+        boutons = []
+        x = 10
+
+        def ajouter(libelle, action, largeur=110, actif=lambda: True):
+            nonlocal x
+            boutons.append(affichage.Bouton((x, y, largeur, h), libelle, action, actif))
+            x += largeur + 8
+
+        ajouter("Lancer", self.lancer, actif=lambda: not self.en_marche)
+        ajouter("Pause", self.pause, actif=lambda: self.en_marche)
+        ajouter("Réinitialiser", self.reinitialiser, largeur=130)
+        x += 20
+        ajouter("Pente −", lambda: self.changer_pente(-1.0), largeur=90)
+        ajouter("Pente +", lambda: self.changer_pente(+1.0), largeur=90)
+        ajouter("Bosses", self.basculer_bosses, largeur=90)
+        return boutons
+
+    def lancer(self) -> None:
+        self.en_marche = True
+
+    def pause(self) -> None:
+        self.en_marche = False
+
+    def reinitialiser(self) -> None:
+        self.en_marche = False
+        self.simulation.reinitialiser()
+
+    def changer_pente(self, delta: float) -> None:
+        terrain = self.simulation.terrain
+        terrain.pente_deg = max(-PENTE_MAX, min(PENTE_MAX, terrain.pente_deg + delta))
+
+    def basculer_bosses(self) -> None:
+        terrain = self.simulation.terrain
+        terrain.bosses = [] if terrain.bosses else Terrain.bosses_par_defaut()
+
+    # ---- Boucle ----------------------------------------------------------------------
+
+    def gerer_evenement(self, ev: pygame.event.Event) -> None:
+        if ev.type == pygame.QUIT:
+            self.en_cours = False
+            return
+        if ev.type == pygame.MOUSEMOTION:
+            self.souris = ev.pos
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+            for bouton in self.boutons:
+                if bouton.contient(ev.pos):
+                    bouton.cliquer()
+                    return
+        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_SPACE:
+            self.en_marche = not self.en_marche
+            return
+        self.editeur.gerer_evenement(ev)
+
+    def mettre_a_jour(self, dt: float) -> None:
+        if self.editeur.structure_modifiee:
+            self.editeur.structure_modifiee = False
+            self.simulation.relire_montage()
+        if self.en_marche:
+            self.simulation.avancer(dt)
+        else:
+            # À l'arrêt, on garde le circuit à jour (interrupteur basculé, etc.).
+            self.simulation.actualiser_circuit()
 
     def dessiner(self) -> None:
         self.ecran.fill(config.COULEUR_FOND)
+        for bouton in self.boutons:
+            bouton.dessiner(self.ecran, bouton.contient(self.souris))
+        etat = "EN MARCHE" if self.en_marche else "ARRÊT"
+        affichage.texte(self.ecran, etat, (config.LARGEUR_FENETRE - 120, 14),
+                        config.COULEUR_OK if self.en_marche else config.COULEUR_TEXTE_DISCRET, 22)
         self.editeur.dessiner(self.ecran)
+        affichage.dessiner_zone(self.ecran, config.ZONE_PANNEAU, "Propriétés et messages")
+        affichage.dessiner_route(self.ecran, config.ZONE_ROUTE, self.simulation)
+        affichage.dessiner_zone(self.ecran, config.ZONE_GRAPHES, "Graphiques")
         pygame.display.flip()
 
     def executer(self, nb_images_max: int | None = None) -> None:
         """Boucle principale. `nb_images_max` arrête la boucle (utile pour les tests)."""
         nb_images = 0
         while self.en_cours:
-            self.gerer_evenements()
+            for ev in pygame.event.get():
+                self.gerer_evenement(ev)
+            self.mettre_a_jour(1.0 / config.IMAGES_PAR_SECONDE)
             self.dessiner()
             self.horloge.tick(config.IMAGES_PAR_SECONDE)
             nb_images += 1

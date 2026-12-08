@@ -63,6 +63,29 @@ class Simulation:
         self.resultat: ResultatCircuit = resoudre(self.montage, self.vitesses_moteurs(), self.charges)
         self.avertissements_mecaniques = self._diagnostic_mecanique()
 
+    def relire_montage(self) -> None:
+        """Prend en compte une modification du montage (ajout, fil, déplacement...) sans
+        remettre le véhicule à zéro : sa position et sa vitesse sont conservées."""
+        params = ParametresVehicule.depuis_montage(self.montage)
+        if params is None:
+            self.vehicule = None
+        elif self.vehicule is None:
+            self.vehicule = Vehicule(params, self.terrain)
+        else:
+            self.vehicule.params = params
+        self.liens = roues_liees(self.montage)
+        ids_batteries = {b.id for b in self.montage.de_type(Batterie)}
+        self.charges = {i: self.charges.get(i, 1.0) for i in ids_batteries}
+        ids_moteurs = {m.id for m in self.montage.de_type(MoteurDC)}
+        self.omega_libre = {i: w for i, w in self.omega_libre.items() if i in ids_moteurs}
+        self.avertissements_mecaniques = self._diagnostic_mecanique()
+        self.actualiser_circuit()
+
+    def actualiser_circuit(self) -> None:
+        """Recalcule le circuit dans l'état actuel, sans faire avancer le temps
+        (utile à l'arrêt, par exemple quand on bascule un interrupteur)."""
+        self.resultat = resoudre(self.montage, self.vitesses_moteurs(), self.charges)
+
     def _diagnostic_mecanique(self) -> list[str]:
         messages = []
         if self.vehicule is None:
