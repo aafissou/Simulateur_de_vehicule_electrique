@@ -6,7 +6,7 @@ from simulateur.composants import (
     Batterie, Borne, Chassis, Interrupteur, Montage, MoteurDC, Roue,
 )
 from simulateur.physique import Terrain
-from simulateur.simulation import DISTANCE_LIEN_MECANIQUE, Simulation, roues_liees
+from simulateur.simulation import DISTANCE_LIEN_MECANIQUE, Historique, Simulation, roues_liees
 
 
 def B(composant, nom):
@@ -199,3 +199,29 @@ def test_relire_montage_apres_suppression_du_chassis():
     sim.relire_montage()
     assert sim.vehicule is None
     sim.avancer(1.0)                       # pas de plantage
+
+
+# ---- Mesures et historique (F13) ------------------------------------------------------
+
+
+def test_mesures_pour_les_graphiques():
+    m, bat, inter, mot = vehicule_de_base()
+    sim = Simulation(m)
+    sim.avancer(2.0)
+    mesures = sim.mesures()
+    assert mesures["vitesse"] == pytest.approx(sim.vitesse * 3.6)
+    assert mesures["courant"] == pytest.approx(sim.resultat.courant(bat.id))
+    # Tension aux bornes = E − R_int·I
+    attendu = 12.0 * (0.85 + 0.15 * sim.charge(bat)) - bat.r_interne * mesures["courant"]
+    assert mesures["tension"] == pytest.approx(attendu, rel=1e-3)
+    assert 0 < mesures["charge"] < 100
+
+
+def test_historique_glissant():
+    h = Historique(duree=10.0)
+    for i in range(301):
+        h.ajouter(i * 0.1, {"vitesse": float(i)})
+    assert h.temps[0] >= 20.0 - 1e-9
+    assert len(h.serie("vitesse")) == len(h.temps)
+    h.ajouter(0.0, {"vitesse": 0.0})            # retour en arrière : réinitialisation
+    assert list(h.temps) == [0.0]

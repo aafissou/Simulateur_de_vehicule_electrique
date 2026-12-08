@@ -18,9 +18,10 @@ Ce module ne dépend pas de pygame.
 from __future__ import annotations
 
 import math
+from collections import deque
 
 from .circuit import ResultatCircuit, couple, resoudre
-from .composants import Batterie, Montage, MoteurDC, Roue
+from .composants import Batterie, Borne, Montage, MoteurDC, Roue
 from .physique import ParametresVehicule, Terrain, Vehicule
 
 DT = 1.0 / 120.0                  # s, pas de temps de la simulation
@@ -157,6 +158,27 @@ class Simulation:
                 charge -= self.resultat.courant(batterie.id) * dt / capacite_coulombs
             self.charges[batterie.id] = min(1.0, max(0.0, charge))
 
+    def mesures(self) -> dict[str, float]:
+        """Grandeurs affichées dans les graphiques.
+
+        - vitesse (km/h) ;
+        - courant total débité par les batteries (A) ;
+        - tension aux bornes de la première batterie (V) ;
+        - charge moyenne des batteries (%).
+        """
+        batteries = self.montage.de_type(Batterie)
+        courant = sum(self.resultat.courant(b.id) for b in batteries)
+        tension = 0.0
+        if batteries and self.resultat.tensions_noeuds.size:
+            b = batteries[0]
+            try:
+                tension = (self.resultat.tension(Borne(b.id, "+"))
+                           - self.resultat.tension(Borne(b.id, "-")))
+            except (KeyError, IndexError):     # montage modifié depuis le dernier calcul
+                tension = 0.0
+        charge = 100.0 * sum(self.charge(b) for b in batteries) / len(batteries) if batteries else 0.0
+        return {"vitesse": self.vitesse * 3.6, "courant": courant, "tension": tension, "charge": charge}
+
     def charge(self, batterie: Batterie) -> float:
         """État de charge d'une batterie (0 à 1)."""
         return self.charges.get(batterie.id, 1.0)
@@ -166,3 +188,30 @@ class Simulation:
         nb = max(1, round(duree / DT))
         for _ in range(nb):
             self.pas(duree / nb)
+
+
+class Historique:
+    """Mémorise les mesures des `duree` dernières secondes pour les graphiques."""
+
+    def __init__(self, duree: float = 30.0) -> None:
+        self.duree = duree
+        self.temps: deque[float] = deque()
+        self.valeurs: dict[str, deque[float]] = {}
+
+    def ajouter(self, t: float, mesures: dict[str, float]) -> None:
+        if self.temps and t < self.temps[-1]:
+            self.vider()                        # la simulation a été réinitialisée
+        self.temps.append(t)
+        for nom, valeur in mesures.items():
+            self.valeurs.setdefault(nom, deque()).append(valeur)
+        while self.temps and self.temps[0] < t - self.duree:
+            self.temps.popleft()
+            for serie in self.valeurs.values():
+                serie.popleft()
+
+    def serie(self, nom: str) -> list[float]:
+        return list(self.valeurs.get(nom, []))
+
+    def vider(self) -> None:
+        self.temps.clear()
+        self.valeurs.clear()

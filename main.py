@@ -13,7 +13,7 @@ from simulateur.circuit import courants_fils, luminosite
 from simulateur.composants import Batterie, Lampe, Montage
 from simulateur.editeur import Editeur, PanneauProprietes
 from simulateur.physique import Terrain
-from simulateur.simulation import Simulation
+from simulateur.simulation import Historique, Simulation
 
 PENTE_MAX = 15.0   # degrés
 
@@ -28,6 +28,7 @@ class Application:
         self.simulation = Simulation(self.montage, terrain or Terrain())
         self.editeur = Editeur(self.montage)
         self.panneau = PanneauProprietes(self.editeur)
+        self.historique = Historique(duree=30.0)
         self.en_marche = False
         self.en_cours = True
         self.souris = (0, 0)
@@ -63,6 +64,7 @@ class Application:
     def reinitialiser(self) -> None:
         self.en_marche = False
         self.simulation.reinitialiser()
+        self.historique.vider()
 
     def changer_pente(self, delta: float) -> None:
         terrain = self.simulation.terrain
@@ -98,6 +100,7 @@ class Application:
             self.simulation.relire_montage()
         if self.en_marche:
             self.simulation.avancer(dt)
+            self.historique.ajouter(self.simulation.temps, self.simulation.mesures())
         else:
             # À l'arrêt, on garde le circuit à jour (interrupteur basculé, etc.).
             self.simulation.actualiser_circuit()
@@ -115,7 +118,7 @@ class Application:
         self.editeur.dessiner(self.ecran, luminosites, courants_fils(self.montage, resultat), charges)
         self.panneau.dessiner(self.ecran, self.simulation)
         affichage.dessiner_route(self.ecran, config.ZONE_ROUTE, self.simulation)
-        affichage.dessiner_zone(self.ecran, config.ZONE_GRAPHES, "Graphiques")
+        affichage.dessiner_graphiques(self.ecran, config.ZONE_GRAPHES, self.historique)
         pygame.display.flip()
 
     def executer(self, nb_images_max: int | None = None) -> None:

@@ -387,3 +387,73 @@ def _dessiner_vehicule(surface, simulation, ecran) -> None:
             a = angle_roue + k * 2 * math.pi / 3
             fin = (centre[0] + rayon_px * 0.8 * math.cos(a), centre[1] + rayon_px * 0.8 * math.sin(a))
             pygame.draw.line(surface, (160, 160, 165), centre, fin, 2)
+
+
+# --------------------------------------------------------------------------------------
+# Graphiques temps réel
+# --------------------------------------------------------------------------------------
+
+# (clé de mesure, titre, unité, couleur)
+GRAPHIQUES = [
+    ("vitesse", "Vitesse", "km/h", (110, 200, 120)),
+    ("courant", "Courant batterie", "A", (80, 200, 255)),
+    ("tension", "Tension batterie", "V", (240, 180, 70)),
+    ("charge", "Charge restante", "%", (200, 120, 220)),
+]
+
+
+def dessiner_graphiques(surface: pygame.Surface, zone, historique) -> None:
+    """Quatre courbes (2 × 2) sur les dernières secondes de simulation."""
+    zone = pygame.Rect(zone)
+    dessiner_zone(surface, zone)
+    marge = 6
+    l = (zone.width - 3 * marge) // 2
+    h = (zone.height - 3 * marge) // 2
+    for i, (cle, titre, unite, couleur) in enumerate(GRAPHIQUES):
+        rect = pygame.Rect(zone.x + marge + (i % 2) * (l + marge),
+                           zone.y + marge + (i // 2) * (h + marge), l, h)
+        _dessiner_courbe(surface, rect, list(historique.temps), historique.serie(cle),
+                         titre, unite, couleur, historique.duree)
+
+
+def _dessiner_courbe(surface, rect, temps, valeurs, titre, unite, couleur, duree) -> None:
+    pygame.draw.rect(surface, config.COULEUR_FOND, rect, border_radius=4)
+    actuelle = valeurs[-1] if valeurs else 0.0
+    texte(surface, titre, (rect.x + 6, rect.y + 4), config.COULEUR_TEXTE_DISCRET, 16)
+    texte(surface, f"{nombre(actuelle, 1)} {unite}", (rect.right - 6 - police(18).size(
+        f"{nombre(actuelle, 1)} {unite}")[0], rect.y + 4), couleur, 18)
+
+    trace = pygame.Rect(rect.x + 30, rect.y + 22, rect.width - 36, rect.height - 30)
+    # Échelle verticale : inclut toujours 0, arrondie pour rester stable.
+    v_min = min([0.0] + valeurs)
+    v_max = max([0.0] + valeurs)
+    if v_max - v_min < 1e-9:
+        v_max = v_min + 1.0
+    v_max = _arrondi_superieur(v_max)
+    v_min = -_arrondi_superieur(-v_min) if v_min < 0 else 0.0
+
+    def y_de(v: float) -> float:
+        return trace.bottom - (v - v_min) / (v_max - v_min) * trace.height
+
+    pygame.draw.line(surface, config.COULEUR_BORD, (trace.x, y_de(0)), (trace.right, y_de(0)))
+    texte(surface, nombre(v_max, 1), (rect.x + 3, trace.y - 4), config.COULEUR_TEXTE_DISCRET, 14)
+    if v_min < 0:
+        texte(surface, nombre(v_min, 1), (rect.x + 3, trace.bottom - 8), config.COULEUR_TEXTE_DISCRET, 14)
+
+    if len(valeurs) >= 2:
+        t_fin = temps[-1]
+        t_debut = t_fin - duree
+        points = [(trace.x + (t - t_debut) / duree * trace.width, y_de(v)) for t, v in zip(temps, valeurs)]
+        pygame.draw.lines(surface, couleur, False, points, 2)
+
+
+def _arrondi_superieur(v: float) -> float:
+    """Arrondit v > 0 vers le haut à une valeur « ronde » (1 ; 1,5 ; 2 ; 2,5 ; 3 ; 4 ; 5 ;
+    6 ; 8 × 10ⁿ) pour une échelle lisible et stable."""
+    if v <= 0:
+        return 0.0
+    puissance = 10 ** math.floor(math.log10(v))
+    for facteur in (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10):
+        if v <= facteur * puissance:
+            return facteur * puissance
+    return 10 * puissance
