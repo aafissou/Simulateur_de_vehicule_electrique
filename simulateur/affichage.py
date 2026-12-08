@@ -155,6 +155,24 @@ def dessiner_composant(surface: pygame.Surface, composant: Composant,
         dessiner_borne(surface, position_borne(composant, borne.nom), borne.nom)
 
 
+def epaisseur_fil(courant: float) -> int:
+    """Épaisseur du fil (px) selon l'intensité : 2 px sans courant, jusqu'à 8 px."""
+    return 2 + min(6, round(abs(courant) / 5))
+
+
+def dessiner_fil(surface: pygame.Surface, a: tuple[float, float], b: tuple[float, float],
+                 courant: float = 0.0, selectionne: bool = False) -> None:
+    """Fil droit entre deux points ; plus épais et coloré quand un courant le parcourt."""
+    if abs(courant) > 1e-3:
+        intensite = min(1.0, 0.3 + abs(courant) / 30)
+        couleur = _melange(config.COULEUR_FIL, config.COULEUR_COURANT, intensite)
+    else:
+        couleur = config.COULEUR_FIL
+    if selectionne:
+        pygame.draw.line(surface, config.COULEUR_SELECTION, a, b, epaisseur_fil(courant) + 4)
+    pygame.draw.line(surface, couleur, a, b, epaisseur_fil(courant))
+
+
 def dessiner_borne(surface: pygame.Surface, pos: tuple[float, float], nom: str,
                    survolee: bool = False) -> None:
     couleur = config.COULEUR_BORNE_SURVOL if survolee else config.COULEUR_BORNE

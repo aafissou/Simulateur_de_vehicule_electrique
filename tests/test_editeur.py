@@ -4,7 +4,7 @@ import pygame
 import pytest
 
 from simulateur import affichage, config
-from simulateur.composants import Batterie, Interrupteur, Montage, Resistance
+from simulateur.composants import Batterie, Borne, Interrupteur, Montage, Resistance
 from simulateur.editeur import Editeur
 
 
@@ -107,3 +107,73 @@ def test_format_des_nombres():
     assert affichage.nombre(0.30) == "0,3"
     assert affichage.nombre(12.0) == "12"
     assert affichage.nombre(0.05, 3) == "0,05"
+
+
+# ---- Fils ----------------------------------------------------------------------------
+
+
+def cliquer(ed, pos, bouton=1):
+    appui(ed, pos, bouton)
+    relache(ed, pos, bouton)
+
+
+def deux_composants():
+    m = Montage()
+    bat = m.ajouter(Batterie(x=300, y=200))
+    r = m.ajouter(Resistance(x=600, y=200))
+    return m, bat, r, Editeur(m)
+
+
+def test_relier_deux_bornes_par_deux_clics():
+    m, bat, r, ed = deux_composants()
+    cliquer(ed, affichage.position_borne(bat, "+"))
+    assert ed.fil_en_cours == Borne(bat.id, "+")
+    cliquer(ed, affichage.position_borne(r, "a"))
+    assert ed.fil_en_cours is None
+    assert len(m.fils) == 1
+    assert {m.fils[0].a, m.fils[0].b} == {Borne(bat.id, "+"), Borne(r.id, "a")}
+
+
+def test_annuler_un_fil_en_cours():
+    m, bat, r, ed = deux_composants()
+    cliquer(ed, affichage.position_borne(bat, "+"))
+    cliquer(ed, (450, 400))                     # clic dans le vide
+    assert ed.fil_en_cours is None
+    cliquer(ed, affichage.position_borne(bat, "+"))
+    ed.gerer_evenement(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode=""))
+    assert ed.fil_en_cours is None
+    assert m.fils == []
+
+
+def test_fil_en_double_refuse_avec_message():
+    m, bat, r, ed = deux_composants()
+    for _ in range(2):
+        cliquer(ed, affichage.position_borne(bat, "+"))
+        cliquer(ed, affichage.position_borne(r, "a"))
+    assert len(m.fils) == 1
+    assert "déjà reliées" in ed.message
+
+
+def test_selection_et_suppression_d_un_fil():
+    m, bat, r, ed = deux_composants()
+    m.relier(Borne(bat.id, "-"), Borne(r.id, "b"))      # fil qui traverse le plan
+    milieu = (450, 200)
+    cliquer(ed, milieu)
+    assert ed.fil_selectionne is m.fils[0]
+    ed.gerer_evenement(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DELETE, mod=0, unicode=""))
+    assert m.fils == []
+
+
+def test_clic_droit_supprime_un_fil():
+    m, bat, r, ed = deux_composants()
+    m.relier(Borne(bat.id, "-"), Borne(r.id, "b"))
+    appui(ed, (450, 200), bouton=3)
+    assert m.fils == []
+
+
+def test_les_fils_suivent_les_composants():
+    m, bat, r, ed = deux_composants()
+    m.relier(Borne(bat.id, "+"), Borne(r.id, "a"))
+    glisser(ed, (600, 200), (600, 300))
+    assert ed.position_borne(Borne(r.id, "a"))[1] == 300
+    assert len(m.fils) == 1
