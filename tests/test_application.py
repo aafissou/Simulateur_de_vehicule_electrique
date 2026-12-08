@@ -109,3 +109,30 @@ def test_affichage_avec_court_circuit(app):
     app.editeur.structure_modifiee = True
     avancer(app, 2)
     assert any("Court-circuit" in e for e in app.simulation.resultat.erreurs)
+
+
+# ---- Sauvegarde depuis l'interface ------------------------------------------------------
+
+def test_sauvegarder_puis_charger_depuis_l_application(app, tmp_path):
+    chemin = tmp_path / "v.json"
+    nb = len(app.montage.composants)
+    app.sauvegarder(chemin)
+    app.montage.ajouter(Batterie())
+    assert app.charger(chemin)
+    assert len(app.montage.composants) == nb
+    assert app.editeur.montage is app.montage
+    assert app.simulation.montage is app.montage
+    avancer(app, 2)
+
+
+def test_charger_un_fichier_invalide_affiche_un_message(app, tmp_path):
+    chemin = tmp_path / "casse.json"
+    chemin.write_text("[]", encoding="utf-8")
+    assert not app.charger(chemin)
+    assert "n'est pas un véhicule" in app.editeur.message
+
+
+def test_bouton_exemple(app):
+    cliquer_bouton(app, "Exemple")
+    assert "exemple.json" in app.editeur.message
+    avancer(app, 2)
