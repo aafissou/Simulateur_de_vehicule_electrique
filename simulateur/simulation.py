@@ -5,7 +5,9 @@
   2. on résout le circuit avec E = k·ω pour chaque moteur (circuit linéaire) ;
   3. on en déduit les couples C = k·I ;
   4. les moteurs liés à une roue font avancer le véhicule, qui fournit le nouveau ω ;
-     les moteurs libres accélèrent leur propre rotor.
+     les moteurs libres accélèrent leur propre rotor ;
+  5. chaque batterie perd la charge I·dt (ou la regagne si le moteur freine en
+     génératrice). Vide, sa tension tombe à 0 et le véhicule s'arrête.
 
 Lien mécanique : un moteur entraîne une roue s'il est posé à moins de
 `DISTANCE_LIEN_MECANIQUE` pixels d'elle dans l'éditeur.
@@ -18,7 +20,7 @@ from __future__ import annotations
 import math
 
 from .circuit import ResultatCircuit, couple, resoudre
-from .composants import Montage, MoteurDC, Roue
+from .composants import Batterie, Montage, MoteurDC, Roue
 from .physique import ParametresVehicule, Terrain, Vehicule
 
 DT = 1.0 / 120.0                  # s, pas de temps de la simulation
@@ -57,7 +59,8 @@ class Simulation:
         self.vehicule = Vehicule(params, self.terrain) if params else None
         self.liens = roues_liees(self.montage)
         self.omega_libre: dict[int, float] = {}      # moteurs sans roue : vitesse propre
-        self.resultat: ResultatCircuit = resoudre(self.montage, self.vitesses_moteurs())
+        self.charges: dict[int, float] = {b.id: 1.0 for b in self.montage.de_type(Batterie)}
+        self.resultat: ResultatCircuit = resoudre(self.montage, self.vitesses_moteurs(), self.charges)
         self.avertissements_mecaniques = self._diagnostic_mecanique()
 
     def _diagnostic_mecanique(self) -> list[str]:
@@ -101,7 +104,7 @@ class Simulation:
 
     def pas(self, dt: float = DT) -> None:
         """Un pas de temps couplé circuit → physique."""
-        self.resultat = resoudre(self.montage, self.vitesses_moteurs())
+        self.resultat = resoudre(self.montage, self.vitesses_moteurs(), self.charges)
 
         # Couple transmis aux roues, ramené à la roue de référence du véhicule.
         force_totale = 0.0
@@ -114,11 +117,26 @@ class Simulation:
                 # Moteur libre : seul son rotor accélère (dω/dt = C / J).
                 self.omega_libre[moteur.id] = self.omega_libre.get(moteur.id, 0.0) + c / INERTIE_ROTOR * dt
 
+        self._decharger_batteries(dt)
+
         if self.vehicule is not None:
             p = self.vehicule.params
             couple_equivalent = force_totale * p.rayon_roue / p.reduction
             self.vehicule.pas(couple_equivalent, dt)
         self.temps += dt
+
+    def _decharger_batteries(self, dt: float) -> None:
+        """Met à jour l'état de charge : dQ = −I·dt, rapporté à la capacité (A·h → C)."""
+        for batterie in self.montage.de_type(Batterie):
+            capacite_coulombs = batterie.capacite_ah * 3600.0
+            charge = self.charges.get(batterie.id, 1.0)
+            if capacite_coulombs > 0:
+                charge -= self.resultat.courant(batterie.id) * dt / capacite_coulombs
+            self.charges[batterie.id] = min(1.0, max(0.0, charge))
+
+    def charge(self, batterie: Batterie) -> float:
+        """État de charge d'une batterie (0 à 1)."""
+        return self.charges.get(batterie.id, 1.0)
 
     def avancer(self, duree: float) -> None:
         """Avance de `duree` secondes en sous-pas de `DT` (appelé une fois par image)."""

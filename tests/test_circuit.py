@@ -2,7 +2,7 @@
 
 import pytest
 
-from simulateur.circuit import couple, luminosite, puissance, resoudre
+from simulateur.circuit import couple, fem_batterie, luminosite, puissance, resoudre
 from simulateur.composants import (
     Batterie, Borne, Interrupteur, Lampe, Montage, MoteurDC, Resistance,
 )
@@ -340,3 +340,28 @@ def test_moteur_avec_interrupteur_ouvert():
     assert res.valide
     assert res.courant(mot.id) == pytest.approx(0.0)
     assert couple(mot, res) == pytest.approx(0.0)
+
+
+# ------------------------------------------------------------------------------------
+# État de charge de la batterie
+# ------------------------------------------------------------------------------------
+
+
+def test_fem_selon_la_charge():
+    bat = Batterie(tension=12.0)
+    assert fem_batterie(bat, 1.0) == pytest.approx(12.0)
+    assert fem_batterie(bat, 0.5) == pytest.approx(12.0 * 0.925)
+    assert fem_batterie(bat, 0.0) == 0.0
+    assert 0 < fem_batterie(bat, 0.01) < fem_batterie(bat, 0.02)   # effondrement progressif
+
+
+def test_batterie_vide_ne_debite_plus():
+    m = Montage()
+    bat = m.ajouter(Batterie(tension=12.0, r_interne=0.05))
+    r = m.ajouter(Resistance(resistance=6.0))
+    m.relier(B(bat, "+"), B(r, "a"))
+    m.relier(B(r, "b"), B(bat, "-"))
+    res = resoudre(m, charges={bat.id: 0.0})
+    assert res.valide
+    assert res.courant(r.id) == pytest.approx(0.0)
+    assert any("Batterie vide" in msg for msg in res.avertissements)

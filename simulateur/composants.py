@@ -80,7 +80,7 @@ class Batterie(Composant):
 
     tension: float = 12.0          # V (force électromotrice à vide)
     r_interne: float = 0.05        # Ω
-    capacite_ah: float = 20.0      # A·h
+    capacite_ah: float = 0.5       # A·h (petite capacité : quelques minutes de démo)
 
     def __post_init__(self) -> None:
         self.NOMS_BORNES = ("+", "-")

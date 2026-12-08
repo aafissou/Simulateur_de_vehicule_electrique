@@ -11,7 +11,8 @@ Principe
 
    - résistance : E = 0 ;
    - batterie (a = « − », b = « + ») : E = force électromotrice, R = résistance interne.
-     `I > 0` signifie que la batterie se décharge ;
+     `I > 0` signifie que la batterie se décharge. E dépend de l'état de charge
+     (voir `fem_batterie`) ;
    - moteur DC (a = « + », b = « − ») : R = résistance d'induit, E = −k·ω (la force
      contre-électromotrice s'oppose au courant). `I > 0` : le moteur entraîne dans le
      sens positif. La vitesse ω est fournie par la physique : pour un pas de temps
@@ -93,18 +94,37 @@ class Branche:
     fem: float = 0.0
 
 
+# État de charge en dessous duquel la tension s'effondre jusqu'à 0 (batterie vide).
+SEUIL_FIN_DE_CHARGE = 0.02
+
+
+def fem_batterie(batterie: Batterie, charge: float = 1.0) -> float:
+    """Force électromotrice (V) selon l'état de charge `charge` (0 = vide, 1 = pleine).
+
+    Modèle simple : E = V · (0,85 + 0,15·charge), puis chute linéaire jusqu'à 0 sur les
+    derniers 2 % pour que la batterie vide ne fournisse plus d'énergie, sans saut brusque.
+    """
+    charge = min(1.0, max(0.0, charge))
+    effondrement = min(1.0, charge / SEUIL_FIN_DE_CHARGE)
+    return batterie.tension * (0.85 + 0.15 * charge) * effondrement
+
+
 def branche_du_composant(composant: Composant, noeud_de_borne: dict[Borne, int],
-                         vitesses: dict[int, float] | None = None) -> Branche | None:
+                         vitesses: dict[int, float] | None = None,
+                         charges: dict[int, float] | None = None) -> Branche | None:
     """Traduit un composant en branche électrique (None si non modélisé).
 
     `vitesses` : vitesse angulaire (rad/s) de chaque moteur, indexée par son id.
+    `charges` : état de charge (0 à 1) de chaque batterie ; absent = pleine.
     """
     n = {b.nom: noeud_de_borne[b] for b in composant.bornes}
     if isinstance(composant, MoteurDC):
         omega = (vitesses or {}).get(composant.id, 0.0)
         return Branche(composant.id, n["+"], n["-"], composant.r_induit, -composant.k * omega)
     if isinstance(composant, Batterie):
-        return Branche(composant.id, n["-"], n["+"], composant.r_interne, composant.tension)
+        charge = (charges or {}).get(composant.id, 1.0)
+        return Branche(composant.id, n["-"], n["+"], composant.r_interne,
+                       fem_batterie(composant, charge))
     if isinstance(composant, (Resistance, Lampe)):
         return Branche(composant.id, n["a"], n["b"], composant.resistance)
     if isinstance(composant, Interrupteur):
@@ -285,11 +305,13 @@ def bornes_libres(montage: Montage) -> list[Borne]:
     return [b for b in montage.toutes_les_bornes() if b not in reliees]
 
 
-def resoudre(montage: Montage, vitesses: dict[int, float] | None = None) -> ResultatCircuit:
+def resoudre(montage: Montage, vitesses: dict[int, float] | None = None,
+             charges: dict[int, float] | None = None) -> ResultatCircuit:
     """Calcule tensions et courants du montage et produit les diagnostics.
 
     `vitesses` : vitesse angulaire (rad/s) de chaque moteur (id → ω). Absent = moteur
     à l'arrêt.
+    `charges` : état de charge de chaque batterie (id → 0..1). Absent = pleine.
 
     Ne lève jamais d'exception de calcul : en cas de problème, le résultat contient
     un message d'erreur clair et des courants nuls.
@@ -309,7 +331,7 @@ def resoudre(montage: Montage, vitesses: dict[int, float] | None = None) -> Resu
         return resultat
 
     branches = [br for c in montage.composants.values()
-                if (br := branche_du_composant(c, noeud_de_borne, vitesses)) is not None]
+                if (br := branche_du_composant(c, noeud_de_borne, vitesses, charges)) is not None]
 
     # Court-circuit franc d'une source idéale : ses deux bornes sur le même nœud,
     # sans résistance interne. Le système n'a alors pas de solution.
@@ -339,7 +361,12 @@ def resoudre(montage: Montage, vitesses: dict[int, float] | None = None) -> Resu
     for batterie in montage.de_type(Batterie):
         courant = courants.get(batterie.id, 0.0)
         branchee = any(montage.fils_de(b) for b in batterie.bornes)
-        courant_cc = abs(batterie.tension) / batterie.r_interne if batterie.r_interne > 0 else float("inf")
+        charge = (charges or {}).get(batterie.id, 1.0)
+        fem = fem_batterie(batterie, charge)
+        if charge < SEUIL_FIN_DE_CHARGE:
+            resultat.avertissements.append(f"Batterie vide : {batterie.libelle} est déchargée.")
+            continue
+        courant_cc = abs(fem) / batterie.r_interne if batterie.r_interne > 0 else float("inf")
         if courant_cc > 0 and abs(courant) >= SEUIL_COURT_CIRCUIT * courant_cc:
             resultat.erreurs.append(
                 f"Court-circuit : {batterie.libelle} débite {abs(courant):.1f} A "

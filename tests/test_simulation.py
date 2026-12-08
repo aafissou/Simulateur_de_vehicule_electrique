@@ -141,3 +141,39 @@ def test_court_circuit_ne_plante_pas_la_simulation():
     sim = Simulation(m)
     sim.avancer(1.0)
     assert any("Court-circuit" in msg for msg in sim.messages)
+
+
+# ---- Batterie à capacité limitée (F14) ----------------------------------------------
+
+def test_la_batterie_se_decharge_en_roulant():
+    m, bat, inter, mot = vehicule_de_base()
+    sim = Simulation(m)
+    sim.avancer(5.0)
+    assert 0.0 < sim.charge(bat) < 1.0
+
+
+def test_batterie_pleine_au_repos():
+    m, bat, *_ = vehicule_de_base(ferme=False)
+    sim = Simulation(m)
+    sim.avancer(5.0)
+    assert sim.charge(bat) == 1.0
+
+
+def test_le_vehicule_s_arrete_quand_la_batterie_est_vide():
+    m, bat, inter, mot = vehicule_de_base()
+    bat.capacite_ah = 0.05                  # 180 C : une dizaine de secondes d'autonomie
+    sim = Simulation(m)
+    sim.avancer(3.0)
+    assert sim.vitesse > 0.5
+    sim.avancer(60.0)
+    assert sim.charge(bat) < 0.02
+    assert sim.vitesse == 0.0
+    assert any("Batterie vide" in msg for msg in sim.messages)
+
+
+def test_reinitialiser_recharge_la_batterie():
+    m, bat, *_ = vehicule_de_base()
+    sim = Simulation(m)
+    sim.avancer(5.0)
+    sim.reinitialiser()
+    assert sim.charge(bat) == 1.0
