@@ -98,3 +98,106 @@ def test_montage_vide():
     res = resoudre(Montage())
     assert res.valide
     assert res.courants == {}
+
+
+# ------------------------------------------------------------------------------------
+# Diagnostics (F7)
+# ------------------------------------------------------------------------------------
+
+def test_circuit_ouvert_donne_courant_nul():
+    m = Montage()
+    bat = batterie_ideale(m)
+    r = m.ajouter(Resistance(resistance=6.0))
+    m.relier(B(bat, "+"), B(r, "a"))          # la borne b de la résistance reste libre
+
+    res = resoudre(m)
+    assert res.valide
+    assert res.courant(bat.id) == pytest.approx(0.0)
+    assert res.courant(r.id) == pytest.approx(0.0)
+    assert any("Circuit ouvert" in msg for msg in res.avertissements)
+    assert any("Borne libre" in msg and "« b »" in msg for msg in res.avertissements)
+
+
+def test_borne_libre_signalee():
+    m = Montage()
+    bat = batterie_ideale(m)
+    r = m.ajouter(Resistance(resistance=6.0))
+    m.relier(B(bat, "+"), B(r, "a"))
+    m.relier(B(r, "b"), B(bat, "-"))
+    libre = m.ajouter(Resistance(resistance=3.0))
+    m.relier(B(bat, "+"), B(libre, "a"))
+
+    res = resoudre(m)
+    assert res.valide
+    assert res.courant(bat.id) == pytest.approx(2.0)   # la résistance pendante ne change rien
+    assert res.avertissements == [f"Borne libre : resistance n°{libre.id}, borne « b » non connectée."]
+
+
+def test_court_circuit_batterie_ideale():
+    m = Montage()
+    bat = batterie_ideale(m)
+    m.relier(B(bat, "+"), B(bat, "-"))
+
+    res = resoudre(m)
+    assert not res.valide
+    assert "Court-circuit" in res.erreurs[0]
+    assert res.courant(bat.id) == 0.0
+
+
+def test_court_circuit_batterie_avec_resistance_interne():
+    m = Montage()
+    bat = m.ajouter(Batterie(tension=12.0, r_interne=0.05))
+    r = m.ajouter(Resistance(resistance=6.0))
+    m.relier(B(bat, "+"), B(r, "a"))
+    m.relier(B(r, "b"), B(bat, "-"))
+    m.relier(B(r, "a"), B(r, "b"))              # fil qui court-circuite la résistance
+
+    res = resoudre(m)
+    assert not res.valide
+    assert any("Court-circuit" in e for e in res.erreurs)
+    assert res.courant(bat.id) == pytest.approx(240.0)  # 12 / 0,05
+
+
+def test_deux_batteries_ideales_en_parallele_sans_plantage():
+    m = Montage()
+    b1 = batterie_ideale(m, 12.0)
+    b2 = batterie_ideale(m, 9.0)
+    m.relier(B(b1, "+"), B(b2, "+"))
+    m.relier(B(b1, "-"), B(b2, "-"))
+
+    res = resoudre(m)                           # tensions incompatibles : pas de solution
+    assert not res.valide
+    assert "impossible" in res.erreurs[0]
+
+
+def test_sous_circuit_isole_sans_source():
+    m = Montage()
+    bat = batterie_ideale(m)
+    r = m.ajouter(Resistance(resistance=6.0))
+    m.relier(B(bat, "+"), B(r, "a"))
+    m.relier(B(r, "b"), B(bat, "-"))
+    # Boucle de deux résistances sans source, séparée du reste
+    r1 = m.ajouter(Resistance(resistance=1.0))
+    r2 = m.ajouter(Resistance(resistance=1.0))
+    m.relier(B(r1, "a"), B(r2, "a"))
+    m.relier(B(r1, "b"), B(r2, "b"))
+
+    res = resoudre(m)
+    assert res.valide
+    assert res.courant(bat.id) == pytest.approx(2.0)
+    assert res.courant(r1.id) == pytest.approx(0.0)
+    assert res.courant(r2.id) == pytest.approx(0.0)
+
+
+def test_deux_circuits_independants():
+    m = Montage()
+    b1, b2 = batterie_ideale(m, 12.0), batterie_ideale(m, 6.0)
+    r1, r2 = m.ajouter(Resistance(resistance=6.0)), m.ajouter(Resistance(resistance=3.0))
+    for b, r in ((b1, r1), (b2, r2)):
+        m.relier(B(b, "+"), B(r, "a"))
+        m.relier(B(r, "b"), B(b, "-"))
+
+    res = resoudre(m)
+    assert res.valide
+    assert res.courant(b1.id) == pytest.approx(2.0)
+    assert res.courant(b2.id) == pytest.approx(2.0)

@@ -100,18 +100,35 @@ def branche_du_composant(composant: Composant, noeud_de_borne: dict[Borne, int])
 # Résultat
 # --------------------------------------------------------------------------------------
 
+# Seuils de diagnostic
+COURANT_NUL = 1e-9            # A : en dessous, on considère qu'aucun courant ne circule
+SEUIL_COURT_CIRCUIT = 0.9     # fraction du courant de court-circuit V / R_int
+CONDITIONNEMENT_MAX = 1e12    # au-delà, le système est jugé numériquement singulier
+
+
 @dataclass
 class ResultatCircuit:
-    """Tensions et courants calculés, ou erreurs si le calcul est impossible."""
+    """Tensions et courants calculés, accompagnés des messages de diagnostic.
+
+    - `erreurs` : problèmes graves (court-circuit, calcul impossible). Le résultat est
+      alors marqué non valide.
+    - `avertissements` : situations normales mais à signaler (borne libre, circuit ouvert).
+    """
 
     noeud_de_borne: dict[Borne, int] = field(default_factory=dict)
     tensions_noeuds: np.ndarray = field(default_factory=lambda: np.zeros(0))
     courants: dict[int, float] = field(default_factory=dict)  # id composant → I (a → b)
     erreurs: list[str] = field(default_factory=list)
+    avertissements: list[str] = field(default_factory=list)
 
     @property
     def valide(self) -> bool:
         return not self.erreurs
+
+    @property
+    def messages(self) -> list[str]:
+        """Tous les messages, erreurs en premier."""
+        return self.erreurs + self.avertissements
 
     def tension(self, borne: Borne) -> float:
         """Potentiel d'une borne (V), par rapport à la masse de son circuit."""
@@ -126,16 +143,46 @@ class ResultatCircuit:
 # Résolution
 # --------------------------------------------------------------------------------------
 
-def resoudre_branches(branches: list[Branche], nb_noeuds: int, masse: int) -> tuple[np.ndarray, dict[int, float]]:
+def composantes_connexes(branches: list[Branche], nb_noeuds: int) -> list[set[int]]:
+    """Regroupe les nœuds reliés entre eux par des branches (sous-circuits indépendants)."""
+    uf = UnionFind()
+    for noeud in range(nb_noeuds):
+        uf.trouver(noeud)
+    for br in branches:
+        uf.unir(br.a, br.b)
+    groupes: dict[int, set[int]] = {}
+    for noeud in range(nb_noeuds):
+        groupes.setdefault(uf.trouver(noeud), set()).add(noeud)
+    return list(groupes.values())
+
+
+def choisir_masses(montage: Montage, noeud_de_borne: dict[Borne, int],
+                   composantes: list[set[int]]) -> set[int]:
+    """Une masse par sous-circuit : la borne « − » d'une batterie si possible,
+    sinon le plus petit nœud du sous-circuit.
+
+    Sans cela, un sous-circuit isolé (sans lien avec la masse) aurait des potentiels
+    indéterminés et la matrice serait singulière.
+    """
+    noeuds_moins = [noeud_de_borne[Borne(b.id, "-")] for b in montage.de_type(Batterie)]
+    masses = set()
+    for groupe in composantes:
+        candidats = [n for n in noeuds_moins if n in groupe]
+        masses.add(candidats[0] if candidats else min(groupe))
+    return masses
+
+
+def resoudre_branches(branches: list[Branche], nb_noeuds: int,
+                      masses: set[int]) -> tuple[np.ndarray, dict[int, float]]:
     """Résout le système MNA. Renvoie (potentiels des nœuds, courants des branches).
 
-    Lève `numpy.linalg.LinAlgError` si le système est singulier.
+    Lève `numpy.linalg.LinAlgError` si le système est singulier ou trop mal conditionné.
     """
-    # Numérotation des inconnues : potentiels des nœuds (sauf la masse), puis courants
-    # des branches qui contiennent une source ou ont une résistance nulle.
+    # Inconnues : potentiels des nœuds (sauf les masses), puis courants des branches
+    # qui contiennent une source ou ont une résistance nulle.
     index_noeud = {}
     for noeud in range(nb_noeuds):
-        if noeud != masse:
+        if noeud not in masses:
             index_noeud[noeud] = len(index_noeud)
     branches_mna = [br for br in branches if br.fem != 0.0 or br.resistance <= 0.0]
     ids_mna = {br.id_composant for br in branches_mna}
@@ -174,7 +221,11 @@ def resoudre_branches(branches: list[Branche], nb_noeuds: int, masse: int) -> tu
         A[ligne, ligne] -= br.resistance
         z[ligne] = -br.fem
 
-    x = np.linalg.solve(A, z)
+    if taille > 0 and np.linalg.cond(A) > CONDITIONNEMENT_MAX:
+        raise np.linalg.LinAlgError("système mal conditionné")
+    x = np.linalg.solve(A, z) if taille > 0 else np.zeros(0)
+    if not np.all(np.isfinite(x)):
+        raise np.linalg.LinAlgError("solution non finie")
 
     potentiels = np.zeros(nb_noeuds)
     for noeud, i in index_noeud.items():
@@ -189,32 +240,69 @@ def resoudre_branches(branches: list[Branche], nb_noeuds: int, masse: int) -> tu
     return potentiels, courants
 
 
-def choisir_masse(montage: Montage, noeud_de_borne: dict[Borne, int]) -> int:
-    """La masse est la borne « − » de la première batterie, à défaut le nœud 0."""
-    for batterie in montage.de_type(Batterie):
-        return noeud_de_borne[Borne(batterie.id, "-")]
-    return 0
+def bornes_libres(montage: Montage) -> list[Borne]:
+    """Bornes électriques auxquelles aucun fil n'est relié."""
+    reliees = {f.a for f in montage.fils} | {f.b for f in montage.fils}
+    return [b for b in montage.toutes_les_bornes() if b not in reliees]
 
 
 def resoudre(montage: Montage) -> ResultatCircuit:
-    """Calcule tensions et courants du montage. Ne lève jamais d'exception de calcul."""
+    """Calcule tensions et courants du montage et produit les diagnostics.
+
+    Ne lève jamais d'exception de calcul : en cas de problème, le résultat contient
+    un message d'erreur clair et des courants nuls.
+    """
     noeud_de_borne = construire_noeuds(montage)
     resultat = ResultatCircuit(noeud_de_borne=noeud_de_borne)
     nb_noeuds = len(set(noeud_de_borne.values()))
+    resultat.tensions_noeuds = np.zeros(nb_noeuds)
+
+    # Bornes libres (avertissement : le composant concerné est hors circuit).
+    for borne in bornes_libres(montage):
+        composant = montage.composants[borne.id_composant]
+        resultat.avertissements.append(
+            f"Borne libre : {composant.libelle}, borne « {borne.nom} » non connectée.")
+
     if nb_noeuds == 0:
         return resultat
 
     branches = [br for c in montage.composants.values()
                 if (br := branche_du_composant(c, noeud_de_borne)) is not None]
-    masse = choisir_masse(montage, noeud_de_borne)
+
+    # Court-circuit franc d'une source idéale : ses deux bornes sur le même nœud,
+    # sans résistance interne. Le système n'a alors pas de solution.
+    for br in branches:
+        if br.fem != 0.0 and br.resistance <= 0.0 and br.a == br.b:
+            resultat.erreurs.append(
+                f"Court-circuit : les bornes de {montage.composants[br.id_composant].libelle} "
+                f"sont reliées directement.")
+    if resultat.erreurs:
+        return resultat
+
+    composantes = composantes_connexes(branches, nb_noeuds)
+    masses = choisir_masses(montage, noeud_de_borne, composantes)
 
     try:
-        potentiels, courants = resoudre_branches(branches, nb_noeuds, masse)
+        potentiels, courants = resoudre_branches(branches, nb_noeuds, masses)
     except np.linalg.LinAlgError:
-        resultat.tensions_noeuds = np.zeros(nb_noeuds)
-        resultat.erreurs.append("Circuit impossible à calculer (système singulier).")
+        resultat.erreurs.append(
+            "Circuit impossible à calculer : vérifiez qu'aucune boucle n'est formée "
+            "uniquement de sources ou de fils.")
         return resultat
 
     resultat.tensions_noeuds = potentiels
     resultat.courants = courants
+
+    # Diagnostics sur chaque batterie.
+    for batterie in montage.de_type(Batterie):
+        courant = courants.get(batterie.id, 0.0)
+        branchee = any(montage.fils_de(b) for b in batterie.bornes)
+        courant_cc = abs(batterie.tension) / batterie.r_interne if batterie.r_interne > 0 else float("inf")
+        if courant_cc > 0 and abs(courant) >= SEUIL_COURT_CIRCUIT * courant_cc:
+            resultat.erreurs.append(
+                f"Court-circuit : {batterie.libelle} débite {abs(courant):.1f} A "
+                f"sans charge suffisante.")
+        elif branchee and abs(courant) < COURANT_NUL:
+            resultat.avertissements.append(
+                f"Circuit ouvert : {batterie.libelle} ne débite aucun courant.")
     return resultat

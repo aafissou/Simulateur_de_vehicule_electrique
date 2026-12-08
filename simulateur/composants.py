@@ -65,6 +65,11 @@ class Composant:
     def est_electrique(self) -> bool:
         return len(self.NOMS_BORNES) > 0
 
+    @property
+    def libelle(self) -> str:
+        """Nom lisible pour les messages, par exemple « batterie n°1 »."""
+        return f"{self.TYPE} n°{self.id}"
+
 
 @dataclass
 class Batterie(Composant):
