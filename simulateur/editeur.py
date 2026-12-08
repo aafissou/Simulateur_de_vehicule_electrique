@@ -302,7 +302,10 @@ PARAMETRES = {
     "capteur": [("resolution", "Résolution", "m/s", 0.01, 0.01, 1.0)],
     "controleur": [("programme", "Programme", "", CHOIX_PROGRAMME, None, None),
                    ("consigne", "Consigne", "m/s", 0.5, 0.0, 15.0),
-                   ("periode", "Période", "s", 0.01, 0.01, 0.5)],
+                   ("periode", "Période", "s", 0.01, 0.01, 0.5),
+                   ("kp", "Kp", "", 0.05, 0.0, 5.0),
+                   ("ki", "Ki", "", 0.05, 0.0, 5.0),
+                   ("kd", "Kd", "", 0.01, 0.0, 1.0)],
 }
 
 

@@ -1,0 +1,167 @@
+{
+  "format": "simulateur-vehicule-electrique",
+  "version": 1,
+  "terrain": {
+    "pente_deg": 0.0,
+    "bosses": [
+      [
+        30.0,
+        0.25,
+        12.0
+      ],
+      [
+        70.0,
+        -0.3,
+        15.0
+      ],
+      [
+        110.0,
+        0.35,
+        15.0
+      ],
+      [
+        150.0,
+        -0.25,
+        12.0
+      ]
+    ]
+  },
+  "composants": [
+    {
+      "type": "batterie",
+      "id": 1,
+      "x": 230,
+      "y": 250.0,
+      "parametres": {
+        "tension": 12.0,
+        "r_interne": 0.05,
+        "capacite_ah": 1.0
+      }
+    },
+    {
+      "type": "interrupteur",
+      "id": 2,
+      "x": 230,
+      "y": 120.0,
+      "parametres": {
+        "ferme": false
+      }
+    },
+    {
+      "type": "controleur",
+      "id": 3,
+      "x": 450,
+      "y": 185,
+      "parametres": {
+        "programme": "regulateur_pid",
+        "consigne": 4.0,
+        "periode": 0.02,
+        "kp": 0.5,
+        "ki": 0.5,
+        "kd": 0.0
+      }
+    },
+    {
+      "type": "moteur",
+      "id": 4,
+      "x": 680,
+      "y": 185,
+      "parametres": {
+        "r_induit": 0.2,
+        "k": 0.05
+      }
+    },
+    {
+      "type": "roue",
+      "id": 5,
+      "x": 740.0,
+      "y": 225.0,
+      "parametres": {
+        "rayon": 0.3,
+        "reduction": 10.0
+      }
+    },
+    {
+      "type": "roue",
+      "id": 6,
+      "x": 520,
+      "y": 340,
+      "parametres": {
+        "rayon": 0.3,
+        "reduction": 10.0
+      }
+    },
+    {
+      "type": "chassis",
+      "id": 7,
+      "x": 640,
+      "y": 400,
+      "parametres": {
+        "masse": 60.0,
+        "crr": 0.015,
+        "cx_s": 0.5
+      }
+    },
+    {
+      "type": "capteur",
+      "id": 8,
+      "x": 780,
+      "y": 320,
+      "parametres": {
+        "resolution": 0.05
+      }
+    }
+  ],
+  "fils": [
+    [
+      [
+        1,
+        "+"
+      ],
+      [
+        2,
+        "a"
+      ]
+    ],
+    [
+      [
+        2,
+        "b"
+      ],
+      [
+        3,
+        "+"
+      ]
+    ],
+    [
+      [
+        1,
+        "-"
+      ],
+      [
+        3,
+        "-"
+      ]
+    ],
+    [
+      [
+        3,
+        "s+"
+      ],
+      [
+        4,
+        "+"
+      ]
+    ],
+    [
+      [
+        4,
+        "-"
+      ],
+      [
+        3,
+        "s-"
+      ]
+    ]
+  ]
+}

@@ -68,7 +68,7 @@ class Composant:
     @property
     def libelle(self) -> str:
         """Nom lisible pour les messages, par exemple « batterie n°1 »."""
-        return f"{self.TYPE} n°{self.id}"
+        return f"{NOMS_AFFICHES.get(self.TYPE, self.TYPE)} n°{self.id}"
 
 
 @dataclass
@@ -190,11 +190,23 @@ class Controleur(Composant):
     programme: str = "demarrage_progressif"   # fichier programmes/<nom>.py
     consigne: float = 4.0                      # m/s, transmise au programme
     periode: float = 0.02                      # s, période d'exécution du programme
+    kp: float = 0.5                            # gains transmis au programme (PID)
+    ki: float = 0.5
+    kd: float = 0.0
 
     def __post_init__(self) -> None:
         self.NOMS_BORNES = ("+", "-", "s+", "s-")
         self.TYPE = "controleur"
 
+
+# Nom affiché de chaque type (les types eux-mêmes restent sans accent : ils servent
+# d'identifiants dans les fichiers JSON).
+NOMS_AFFICHES = {
+    "resistance": "résistance",
+    "chassis": "châssis",
+    "controleur": "contrôleur",
+    "capteur": "capteur de vitesse",
+}
 
 # Palette : type → classe. Sert à l'éditeur et à la sauvegarde.
 PALETTE: dict[str, type[Composant]] = {

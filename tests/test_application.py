@@ -136,3 +136,12 @@ def test_bouton_exemple(app):
     cliquer_bouton(app, "Exemple")
     assert "exemple.json" in app.editeur.message
     avancer(app, 2)
+
+
+def test_le_bouton_exemple_alterne_les_exemples(app):
+    cliquer_bouton(app, "Exemple")
+    assert "exemple.json" in app.editeur.message
+    cliquer_bouton(app, "Exemple")
+    assert "regulateur_pid.json" in app.editeur.message
+    cliquer_bouton(app, "Exemple")
+    assert "exemple.json" in app.editeur.message

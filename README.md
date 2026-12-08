@@ -23,6 +23,8 @@ changent immédiatement la façon dont il roule.
 - **Sauvegarde / chargement** en JSON, véhicule d'exemple fourni.
 - **Microcontrôleur programmable en Python** avec capteur de vitesse : démarrage
   progressif, régulation tout-ou-rien… ou votre propre programme.
+- **Régulateur de vitesse PID** (anti-emballement, dérivée filtrée sur la mesure),
+  gains réglables pendant la simulation.
 
 | Éditeur | Court-circuit détecté |
 |---|---|
@@ -37,6 +39,7 @@ pip install -r requirements.txt
 
 python main.py                        # plan de montage vide
 python main.py vehicules/exemple.json # véhicule d'exemple
+python main.py vehicules/regulateur_pid.json  # régulation de vitesse PID
 ```
 
 ### Commandes
@@ -85,6 +88,30 @@ qui reste linéaire dans la MNA. La sortie est unidirectionnelle (diode de roue 
 quand `d = 0`, ou si le moteur tourne plus vite que ce que la sortie impose, elle
 s'ouvre et le véhicule roule en roue libre.
 
+## Régulateur de vitesse PID
+
+Le programme `regulateur_pid` utilise la classe `PID` de
+[simulateur/regulateur.py](simulateur/regulateur.py) :
+
+```
+u = Kp·e + Ki·∫e dt − Kd·dm/dt        e = consigne − vitesse mesurée,  u = d ∈ [0, 1]
+```
+
+- **dérivée sur la mesure**, filtrée (passe-bas, τ = 0,1 s) : pas de pic de commande quand
+  la consigne change, et peu de sensibilité à la quantification du capteur ;
+- **anti-emballement** par intégration conditionnelle : l'intégrale n'augmente pas tant
+  que la commande est saturée (longue montée en vitesse), d'où un faible dépassement ;
+- gains `Kp`, `Ki`, `Kd` réglables dans le panneau du contrôleur, à chaud.
+
+Avec les gains par défaut (`Kp = Ki = 0,5`), le kart atteint 4 m/s en environ 5 s avec
+un dépassement de 4 %, et tient la consigne à ±0,05 m/s (la résolution du capteur) sur le
+plat comme en pente douce, là où la régulation tout-ou-rien oscille d'environ ±0,3 m/s.
+Les tests montrent aussi les limites physiques : en côte raide, la commande sature à
+`d = 1` ; en forte descente, le hacheur ne pouvant pas freiner, le véhicule dépasse la
+consigne malgré `d = 0`.
+
+![Régulateur PID](docs/capture_pid.png)
+
 ## Architecture
 
 ```
@@ -96,13 +123,14 @@ simulateur/
   simulation.py          Couplage circuit ↔ physique, batterie, historique des mesures
   sauvegarde.py          Format JSON
   programmes.py          Chargement des programmes des contrôleurs
+  regulateur.py          Régulateur PID discret
   editeur.py             Interaction souris : palette, fils, panneau des propriétés
   affichage.py           Rendu pygame : composants, route, graphiques, boutons
   config.py              Disposition de l'écran et couleurs
 tests/                   Tests pytest (calcul, physique, simulation, éditeur, application)
 outils/                  Mesure de performances, captures d'écran, GIF de démonstration
 programmes/              Programmes Python des contrôleurs
-vehicules/exemple.json   Véhicule d'exemple
+vehicules/               Véhicules d'exemple (simple, régulé par PID)
 ```
 
 Les modules `composants`, `circuit`, `physique`, `simulation` et `sauvegarde`
@@ -179,7 +207,7 @@ Un moteur qui n'entraîne aucune roue accélère son propre rotor (`J·dω/dt = 
 pytest
 ```
 
-Plus de 110 tests, dont les critères de réussite du cahier des charges :
+Près de 150 tests, dont les critères de réussite du cahier des charges :
 
 | Critère | Test |
 |---|---|
@@ -189,6 +217,7 @@ Plus de 110 tests, dont les critères de réussite du cahier des charges :
 | Court-circuit ou borne libre → message, pas de plantage | `test_court_circuit_*`, `test_borne_libre_signalee` |
 | Un véhicule sauvegardé se recharge à l'identique | `test_aller_retour_identique` |
 | ≥ 30 images par seconde avec 15 composants | `tests/test_performances.py` |
+| Extensions : variateur PWM, programmes, régulation PID | `tests/test_controleur.py`, `tests/test_regulateur.py` |
 
 ## Performances
 
@@ -204,7 +233,7 @@ pour une exigence de 30. Un pas de simulation coûte environ 0,1 ms.
 
 ```bash
 SDL_VIDEODRIVER=dummy python outils/captures.py   # captures d'écran de docs/
-pip install pillow
+pip install -r requirements-dev.txt               # ajoute Pillow
 SDL_VIDEODRIVER=dummy python outils/gif_demo.py   # docs/demo.gif
 ```
 

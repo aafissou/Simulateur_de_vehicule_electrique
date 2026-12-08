@@ -91,6 +91,12 @@ m · dv/dt = F_motrice − m·g·(Crr·cos θ + sin θ) − ½·ρ·Cx·S·v²
 - **Programmes** : fichiers Python de `programmes/`, exécutés sans bac à sable (ce sont
   les programmes de l'utilisateur) ; toute exception est rattrapée et affichée.
 
+- **Régulateur PID (F16)** : classe `PID` autonome (`simulateur/regulateur.py`), avec
+  dérivée filtrée sur la mesure et anti-emballement par intégration conditionnelle. Son
+  interface (`calculer(consigne, mesure, dt)`, `reinitialiser()`) permet de lui
+  substituer l'implémentation du projet 1. Gains par défaut `Kp = Ki = 0,5`, `Kd = 0`,
+  choisis par simulation : dépassement ≈ 4 %, temps d'établissement ≈ 5 s.
+
 ## 5. Organisation du code
 
 Package `simulateur/` avec les modules du cahier des charges, plus deux modules
@@ -104,7 +110,7 @@ utilitaires :
 - `editeur.py`, `affichage.py` : interface pygame
 - `main.py` (racine) : point d'entrée
 
-## 6. Plan de développement (un push par étape)
+## 6. Plan de développement (un push par étape) — terminé
 
 | # | Étape |
 |---|---|

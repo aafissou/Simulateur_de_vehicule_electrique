@@ -132,7 +132,7 @@ def test_borne_libre_signalee():
     res = resoudre(m)
     assert res.valide
     assert res.courant(bat.id) == pytest.approx(2.0)   # la résistance pendante ne change rien
-    assert res.avertissements == [f"Borne libre : resistance n°{libre.id}, borne « b » non connectée."]
+    assert res.avertissements == [f"Borne libre : résistance n°{libre.id}, borne « b » non connectée."]
 
 
 def test_court_circuit_batterie_ideale():

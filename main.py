@@ -41,6 +41,7 @@ class Application:
         self.en_marche = False
         self.en_cours = True
         self.souris = (0, 0)
+        self.index_exemple = 0
         self.boutons = self._creer_boutons()
 
     # ---- Barre d'outils --------------------------------------------------------------
@@ -65,7 +66,7 @@ class Application:
         x += 20
         ajouter("Sauvegarder", self.sauvegarder, largeur=120)
         ajouter("Charger", lambda: self.charger(FICHIER_SAUVEGARDE), largeur=90)
-        ajouter("Exemple", lambda: self.charger(FICHIER_EXEMPLE), largeur=90)
+        ajouter("Exemple", self.exemple_suivant, largeur=90)
         return boutons
 
     def lancer(self) -> None:
@@ -95,6 +96,15 @@ class Application:
             self.editeur.afficher_message(f"Véhicule sauvegardé dans {chemin.name}.")
         except OSError as erreur:
             self.editeur.afficher_message(f"Sauvegarde impossible : {erreur.strerror}.")
+
+    def exemple_suivant(self) -> None:
+        """Charge à tour de rôle les véhicules d'exemple du dossier `vehicules/`."""
+        exemples = sorted(p for p in DOSSIER_VEHICULES.glob("*.json") if p != FICHIER_SAUVEGARDE)
+        if not exemples:
+            self.editeur.afficher_message("Aucun véhicule d'exemple dans vehicules/.")
+            return
+        self.charger(exemples[self.index_exemple % len(exemples)])
+        self.index_exemple += 1
 
     def charger(self, chemin: Path) -> bool:
         """Remplace le véhicule par celui du fichier. Renvoie False (avec message) en cas d'échec."""

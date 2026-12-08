@@ -182,6 +182,9 @@ class Simulation:
                 "vitesse": self.vitesse_mesuree(),
                 "consigne": ctrl.consigne,
                 "tension": tension,
+                "kp": ctrl.kp,
+                "ki": ctrl.ki,
+                "kd": ctrl.kd,
             }
             try:
                 fonction = charger_programme(ctrl.programme, self.dossier_programmes)

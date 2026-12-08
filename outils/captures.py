@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pygame  # noqa: E402
 
 import main  # noqa: E402
-from simulateur.composants import Batterie, Borne, Interrupteur  # noqa: E402
+from simulateur.composants import Batterie, Borne, Controleur, Interrupteur  # noqa: E402
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 
@@ -53,6 +53,16 @@ def main_captures() -> None:
     app.editeur.selection = None
     simuler(app, 0.1)
     capture(app, "capture_court_circuit.png")
+
+    # 4. Régulateur PID
+    app.charger(main.DOSSIER_VEHICULES / "regulateur_pid.json")
+    app.editeur.message = ""
+    (inter,) = app.montage.de_type(Interrupteur)
+    inter.basculer()
+    app.editeur.selection = app.montage.de_type(Controleur)[0]
+    app.lancer()
+    simuler(app, 25.0)
+    capture(app, "capture_pid.png")
     pygame.quit()
 
 

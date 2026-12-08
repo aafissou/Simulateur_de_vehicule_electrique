@@ -11,7 +11,7 @@ import pygame
 
 from . import config
 from .composants import (
-    Batterie, CapteurVitesse, Chassis, Composant, Controleur, Interrupteur, Lampe, MoteurDC,
+    NOMS_AFFICHES, Batterie, CapteurVitesse, Chassis, Composant, Controleur, Interrupteur, Lampe, MoteurDC,
     Resistance, Roue,
 )
 
@@ -242,7 +242,7 @@ def _symbole(surface, composant, rect, couleur) -> None:
         pygame.draw.line(surface, couleur, (cx - 8, cy), (cx - 2, cy - 6), 2)
         texte(surface, "v", (cx + 12, cy), couleur, 22, centre=True)
     else:
-        texte(surface, composant.TYPE, rect.center, couleur, 18, centre=True)
+        texte(surface, NOMS_AFFICHES.get(composant.TYPE, composant.TYPE), rect.center, couleur, 18, centre=True)
 
 
 def _melange(c1, c2, t: float):
@@ -266,7 +266,8 @@ def dessiner_palette(surface: pygame.Surface, types: list[str]) -> None:
         couleur = config.COULEURS_COMPOSANTS.get(type_, (120, 120, 120))
         pygame.draw.rect(surface, config.COULEUR_FOND, rect, border_radius=6)
         pygame.draw.rect(surface, couleur, rect, 2, border_radius=6)
-        texte(surface, type_, rect.center, config.COULEUR_TEXTE, 20, centre=True)
+        nom = {"capteur": "capteur"}.get(type_, NOMS_AFFICHES.get(type_, type_))
+        texte(surface, nom, rect.center, config.COULEUR_TEXTE, 20, centre=True)
 
 
 def dessiner_zone(surface: pygame.Surface, zone, titre: str | None = None) -> None:

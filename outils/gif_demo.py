@@ -16,8 +16,8 @@ import main  # noqa: E402
 from simulateur.composants import Interrupteur, Lampe  # noqa: E402
 
 SORTIE = Path(__file__).resolve().parent.parent / "docs" / "demo.gif"
-IMAGES_PAR_SECONDE_GIF = 15
-ECHELLE = 0.6
+IMAGES_PAR_SECONDE_GIF = 12
+ECHELLE = 0.5
 
 
 def image(app) -> Image.Image:

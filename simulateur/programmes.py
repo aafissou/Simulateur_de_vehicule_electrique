@@ -11,7 +11,8 @@ Un programme est un fichier `programmes/<nom>.py` qui définit :
   - "dt"        : temps écoulé depuis l'appel précédent (s) ;
   - "vitesse"   : vitesse mesurée par le capteur (m/s), ou None s'il n'y a pas de capteur ;
   - "consigne"  : consigne réglée sur le contrôleur (m/s) ;
-  - "tension"   : tension d'alimentation du contrôleur (V).
+  - "tension"   : tension d'alimentation du contrôleur (V) ;
+  - "kp", "ki", "kd" : gains réglés sur le contrôleur (pour un régulateur PID).
 `memoire` est un dictionnaire propre à chaque contrôleur, conservé entre deux appels
 (pour un intégrateur, un état...). Il est vidé à la réinitialisation.
 
