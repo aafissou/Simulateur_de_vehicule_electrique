@@ -1,0 +1,220 @@
+"""Dessin pygame : composants, palette et éléments d'interface.
+
+Ce module ne contient que du rendu : aucune logique de simulation ni d'édition.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pygame
+
+from . import config
+from .composants import (
+    Batterie, Chassis, Composant, Interrupteur, Lampe, MoteurDC, Resistance, Roue,
+)
+
+# --------------------------------------------------------------------------------------
+# Géométrie des composants dans l'éditeur
+# --------------------------------------------------------------------------------------
+
+TAILLE_PAR_DEFAUT = (84, 44)
+TAILLES = {
+    "chassis": (150, 30),
+    "roue": (46, 46),
+    "capteur": (60, 40),
+    "controleur": (100, 64),
+}
+RAYON_BORNE = 6
+
+
+def taille(composant: Composant) -> tuple[int, int]:
+    return TAILLES.get(composant.TYPE, TAILLE_PAR_DEFAUT)
+
+
+def rect_composant(composant: Composant) -> pygame.Rect:
+    """Rectangle occupé par le composant ; (x, y) est son centre."""
+    l, h = taille(composant)
+    return pygame.Rect(round(composant.x - l / 2), round(composant.y - h / 2), l, h)
+
+
+def position_borne(composant: Composant, nom: str) -> tuple[float, float]:
+    """Position à l'écran d'une borne : à gauche / à droite du composant.
+
+    Deux bornes : la première à gauche, la seconde à droite.
+    Quatre bornes : les deux premières à gauche (haut, bas), les deux autres à droite.
+    """
+    l, h = taille(composant)
+    noms = composant.NOMS_BORNES
+    i = noms.index(nom)
+    if len(noms) <= 2:
+        dx = -l / 2 if i == 0 else l / 2
+        return composant.x + dx, composant.y
+    cote = -1 if i < len(noms) // 2 else 1
+    rang = i % (len(noms) // 2)
+    dy = (rang - 0.5) * h * 0.5
+    return composant.x + cote * l / 2, composant.y + dy
+
+
+# --------------------------------------------------------------------------------------
+# Texte
+# --------------------------------------------------------------------------------------
+
+_polices: dict[int, pygame.font.Font] = {}
+
+
+def police(taille_pt: int = 20) -> pygame.font.Font:
+    """Police par défaut de pygame, mise en cache par taille."""
+    if not pygame.font.get_init():
+        pygame.font.init()
+    if not _polices:
+        # Les polices deviennent invalides après pygame.quit() : on vide alors le cache.
+        pygame.register_quit(_polices.clear)
+    if taille_pt not in _polices:
+        _polices[taille_pt] = pygame.font.Font(None, taille_pt)
+    return _polices[taille_pt]
+
+
+def texte(surface: pygame.Surface, contenu: str, pos: tuple[float, float],
+          couleur=config.COULEUR_TEXTE, taille_pt: int = 20, centre: bool = False) -> pygame.Rect:
+    image = police(taille_pt).render(contenu, True, couleur)
+    rect = image.get_rect()
+    if centre:
+        rect.center = (round(pos[0]), round(pos[1]))
+    else:
+        rect.topleft = (round(pos[0]), round(pos[1]))
+    surface.blit(image, rect)
+    return rect
+
+
+def nombre(valeur: float, decimales: int = 2) -> str:
+    """Nombre au format français (virgule décimale), sans zéros inutiles."""
+    s = f"{valeur:.{decimales}f}"
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return s.replace(".", ",")
+
+
+def etiquette(composant: Composant) -> str:
+    """Courte description affichée sous le composant."""
+    if isinstance(composant, Batterie):
+        return f"{nombre(composant.tension)} V"
+    if isinstance(composant, (Resistance, Lampe)):
+        return f"{nombre(composant.resistance)} Ω"
+    if isinstance(composant, Interrupteur):
+        return "fermé" if composant.ferme else "ouvert"
+    if isinstance(composant, MoteurDC):
+        return f"k={nombre(composant.k, 3)}"
+    if isinstance(composant, Chassis):
+        return f"{nombre(composant.masse, 0)} kg"
+    if isinstance(composant, Roue):
+        return f"r={nombre(composant.rayon)} m"
+    return ""
+
+
+# --------------------------------------------------------------------------------------
+# Composants
+# --------------------------------------------------------------------------------------
+
+def dessiner_composant(surface: pygame.Surface, composant: Composant,
+                       selectionne: bool = False, luminosite: float = 0.0) -> None:
+    """Dessine un composant avec son symbole, son étiquette et ses bornes."""
+    rect = rect_composant(composant)
+    couleur = config.COULEURS_COMPOSANTS.get(composant.TYPE, (120, 120, 120))
+    cx, cy = rect.center
+
+    if isinstance(composant, Roue):
+        pygame.draw.circle(surface, couleur, rect.center, rect.width // 2)
+        pygame.draw.circle(surface, (150, 150, 155), rect.center, rect.width // 2, 3)
+        pygame.draw.circle(surface, (150, 150, 155), rect.center, 5)
+    elif isinstance(composant, Lampe):
+        pygame.draw.rect(surface, config.COULEUR_ZONE, rect, border_radius=8)
+        if luminosite > 0.01:
+            halo = pygame.Surface((90, 90), pygame.SRCALPHA)
+            alpha = int(40 + 160 * luminosite)
+            pygame.draw.circle(halo, (255, 230, 120, alpha), (45, 45), int(18 + 12 * luminosite))
+            surface.blit(halo, (cx - 45, cy - 45))
+        fond = _melange((60, 60, 60), (255, 240, 150), luminosite)
+        pygame.draw.circle(surface, fond, rect.center, 14)
+        pygame.draw.circle(surface, couleur, rect.center, 14, 2)
+        d = 10 / math.sqrt(2)
+        pygame.draw.line(surface, couleur, (cx - d, cy - d), (cx + d, cy + d), 2)
+        pygame.draw.line(surface, couleur, (cx - d, cy + d), (cx + d, cy - d), 2)
+    else:
+        pygame.draw.rect(surface, config.COULEUR_ZONE, rect, border_radius=8)
+        pygame.draw.rect(surface, couleur, rect, 2, border_radius=8)
+        _symbole(surface, composant, rect, couleur)
+
+    if selectionne:
+        pygame.draw.rect(surface, config.COULEUR_SELECTION, rect.inflate(8, 8), 2, border_radius=10)
+
+    texte(surface, etiquette(composant), (cx, rect.bottom + 10),
+          config.COULEUR_TEXTE_DISCRET, 18, centre=True)
+
+    for borne in composant.bornes:
+        dessiner_borne(surface, position_borne(composant, borne.nom), borne.nom)
+
+
+def dessiner_borne(surface: pygame.Surface, pos: tuple[float, float], nom: str,
+                   survolee: bool = False) -> None:
+    couleur = config.COULEUR_BORNE_SURVOL if survolee else config.COULEUR_BORNE
+    pygame.draw.circle(surface, couleur, (round(pos[0]), round(pos[1])),
+                       RAYON_BORNE + (2 if survolee else 0))
+    pygame.draw.circle(surface, config.COULEUR_FOND, (round(pos[0]), round(pos[1])), 2)
+    if nom in ("+", "-", "s+", "s-"):
+        texte(surface, nom.replace("-", "−"), (pos[0], pos[1] - 14),
+              config.COULEUR_TEXTE_DISCRET, 16, centre=True)
+
+
+def _symbole(surface, composant, rect, couleur) -> None:
+    cx, cy = rect.center
+    if isinstance(composant, Batterie):
+        pygame.draw.line(surface, couleur, (cx - 5, cy - 14), (cx - 5, cy + 14), 3)
+        pygame.draw.line(surface, couleur, (cx + 5, cy - 8), (cx + 5, cy + 8), 5)
+    elif isinstance(composant, Interrupteur):
+        pygame.draw.circle(surface, couleur, (cx - 16, cy + 4), 3)
+        pygame.draw.circle(surface, couleur, (cx + 16, cy + 4), 3)
+        fin = (cx + 16, cy + 4) if composant.ferme else (cx + 12, cy - 12)
+        pygame.draw.line(surface, couleur, (cx - 16, cy + 4), fin, 3)
+    elif isinstance(composant, MoteurDC):
+        pygame.draw.circle(surface, couleur, rect.center, 15, 2)
+        texte(surface, "M", rect.center, couleur, 24, centre=True)
+    elif isinstance(composant, Resistance):
+        points = [(cx - 22 + 44 * i / 8, cy + (0 if i in (0, 8) else (-8 if i % 2 else 8)))
+                  for i in range(9)]
+        pygame.draw.lines(surface, couleur, False, points, 2)
+    elif isinstance(composant, Chassis):
+        texte(surface, "châssis", rect.center, couleur, 20, centre=True)
+    else:
+        texte(surface, composant.TYPE, rect.center, couleur, 18, centre=True)
+
+
+def _melange(c1, c2, t: float):
+    t = min(1.0, max(0.0, t))
+    return tuple(round(a + (b - a) * t) for a, b in zip(c1, c2))
+
+
+# --------------------------------------------------------------------------------------
+# Palette
+# --------------------------------------------------------------------------------------
+
+def rects_palette(types: list[str]) -> list[tuple[str, pygame.Rect]]:
+    """Position de chaque case de la palette."""
+    x, y, l, _ = config.ZONE_PALETTE
+    return [(t, pygame.Rect(x + 10, y + 12 + i * 56, l - 20, 46)) for i, t in enumerate(types)]
+
+
+def dessiner_palette(surface: pygame.Surface, types: list[str]) -> None:
+    pygame.draw.rect(surface, config.COULEUR_ZONE, config.ZONE_PALETTE)
+    for type_, rect in rects_palette(types):
+        couleur = config.COULEURS_COMPOSANTS.get(type_, (120, 120, 120))
+        pygame.draw.rect(surface, config.COULEUR_FOND, rect, border_radius=6)
+        pygame.draw.rect(surface, couleur, rect, 2, border_radius=6)
+        texte(surface, type_, rect.center, config.COULEUR_TEXTE, 20, centre=True)
+
+
+def dessiner_zone(surface: pygame.Surface, zone, titre: str | None = None) -> None:
+    pygame.draw.rect(surface, config.COULEUR_ZONE, zone)
+    pygame.draw.rect(surface, config.COULEUR_BORD, zone, 1)
+    if titre:
+        texte(surface, titre, (zone[0] + 8, zone[1] + 6), config.COULEUR_TEXTE_DISCRET, 18)
