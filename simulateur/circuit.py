@@ -11,7 +11,11 @@ Principe
 
    - résistance : E = 0 ;
    - batterie (a = « − », b = « + ») : E = force électromotrice, R = résistance interne.
-     `I > 0` signifie que la batterie se décharge.
+     `I > 0` signifie que la batterie se décharge ;
+   - moteur DC (a = « + », b = « − ») : R = résistance d'induit, E = −k·ω (la force
+     contre-électromotrice s'oppose au courant). `I > 0` : le moteur entraîne dans le
+     sens positif. La vitesse ω est fournie par la physique : pour un pas de temps
+     donné, elle est connue, donc le circuit reste linéaire.
 3. Les branches sans source (E = 0, R > 0) sont « tamponnées » directement dans la
    matrice des conductances G. Les autres ajoutent une inconnue de courant (MNA).
 4. On résout le système linéaire A·x = z avec numpy.
@@ -25,7 +29,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .composants import Batterie, Borne, Composant, Interrupteur, Lampe, Montage, Resistance
+from .composants import Batterie, Borne, Composant, Interrupteur, Lampe, Montage, MoteurDC, Resistance
 
 # Résistance d'un interrupteur fermé (Ω). Ouvert, il est simplement retiré du circuit.
 R_INTERRUPTEUR_FERME = 1e-3
@@ -89,9 +93,16 @@ class Branche:
     fem: float = 0.0
 
 
-def branche_du_composant(composant: Composant, noeud_de_borne: dict[Borne, int]) -> Branche | None:
-    """Traduit un composant en branche électrique (None si non modélisé)."""
+def branche_du_composant(composant: Composant, noeud_de_borne: dict[Borne, int],
+                         vitesses: dict[int, float] | None = None) -> Branche | None:
+    """Traduit un composant en branche électrique (None si non modélisé).
+
+    `vitesses` : vitesse angulaire (rad/s) de chaque moteur, indexée par son id.
+    """
     n = {b.nom: noeud_de_borne[b] for b in composant.bornes}
+    if isinstance(composant, MoteurDC):
+        omega = (vitesses or {}).get(composant.id, 0.0)
+        return Branche(composant.id, n["+"], n["-"], composant.r_induit, -composant.k * omega)
     if isinstance(composant, Batterie):
         return Branche(composant.id, n["-"], n["+"], composant.r_interne, composant.tension)
     if isinstance(composant, (Resistance, Lampe)):
@@ -255,6 +266,12 @@ def puissance(composant: Composant, resultat: ResultatCircuit) -> float:
     return r * resultat.courant(composant.id) ** 2
 
 
+def couple(moteur: MoteurDC, resultat: ResultatCircuit) -> float:
+    """Couple moteur (N·m) : C = k·I. Négatif si le moteur est alimenté à l'envers
+    ou s'il fonctionne en génératrice (freinage)."""
+    return moteur.k * resultat.courant(moteur.id)
+
+
 def luminosite(lampe: Lampe, resultat: ResultatCircuit) -> float:
     """Luminosité de la lampe entre 0 (éteinte) et 1 (puissance nominale atteinte)."""
     if lampe.puissance_nominale <= 0:
@@ -268,8 +285,11 @@ def bornes_libres(montage: Montage) -> list[Borne]:
     return [b for b in montage.toutes_les_bornes() if b not in reliees]
 
 
-def resoudre(montage: Montage) -> ResultatCircuit:
+def resoudre(montage: Montage, vitesses: dict[int, float] | None = None) -> ResultatCircuit:
     """Calcule tensions et courants du montage et produit les diagnostics.
+
+    `vitesses` : vitesse angulaire (rad/s) de chaque moteur (id → ω). Absent = moteur
+    à l'arrêt.
 
     Ne lève jamais d'exception de calcul : en cas de problème, le résultat contient
     un message d'erreur clair et des courants nuls.
@@ -289,7 +309,7 @@ def resoudre(montage: Montage) -> ResultatCircuit:
         return resultat
 
     branches = [br for c in montage.composants.values()
-                if (br := branche_du_composant(c, noeud_de_borne)) is not None]
+                if (br := branche_du_composant(c, noeud_de_borne, vitesses)) is not None]
 
     # Court-circuit franc d'une source idéale : ses deux bornes sur le même nœud,
     # sans résistance interne. Le système n'a alors pas de solution.

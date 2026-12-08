@@ -2,8 +2,10 @@
 
 import pytest
 
-from simulateur.circuit import luminosite, puissance, resoudre
-from simulateur.composants import Batterie, Borne, Interrupteur, Lampe, Montage, Resistance
+from simulateur.circuit import couple, luminosite, puissance, resoudre
+from simulateur.composants import (
+    Batterie, Borne, Interrupteur, Lampe, Montage, MoteurDC, Resistance,
+)
 
 
 def B(composant, nom):
@@ -268,3 +270,73 @@ def test_interrupteur_ferme_directement_sur_batterie_est_un_court_circuit():
     res = resoudre(m)
     assert not res.valide
     assert any("Court-circuit" in e for e in res.erreurs)
+
+
+# ------------------------------------------------------------------------------------
+# Moteur DC
+# ------------------------------------------------------------------------------------
+
+def circuit_moteur(r_interne=0.0, inverse=False):
+    m = Montage()
+    bat = m.ajouter(Batterie(tension=12.0, r_interne=r_interne))
+    mot = m.ajouter(MoteurDC(r_induit=0.5, k=0.05))
+    plus, moins = ("-", "+") if inverse else ("+", "-")
+    m.relier(B(bat, "+"), B(mot, plus))
+    m.relier(B(mot, moins), B(bat, "-"))
+    return m, bat, mot
+
+
+def test_moteur_bloque_se_comporte_comme_sa_resistance():
+    m, bat, mot = circuit_moteur(r_interne=0.1)
+    res = resoudre(m)                                   # ω = 0
+    assert res.valide
+    assert res.courant(mot.id) == pytest.approx(12.0 / 0.6)
+    assert couple(mot, res) == pytest.approx(0.05 * 20.0)
+
+
+def test_force_contre_electromotrice():
+    m, bat, mot = circuit_moteur()
+    res = resoudre(m, vitesses={mot.id: 100.0})        # E = 0,05 × 100 = 5 V
+    assert res.courant(mot.id) == pytest.approx((12.0 - 5.0) / 0.5)
+
+
+def test_courant_moteur_diminue_quand_la_vitesse_augmente():
+    m, bat, mot = circuit_moteur(r_interne=0.05)
+    courants = [resoudre(m, vitesses={mot.id: w}).courant(mot.id) for w in (0, 50, 100, 150, 200)]
+    assert all(c1 > c2 for c1, c2 in zip(courants, courants[1:]))
+
+
+def test_vitesse_a_vide_courant_nul():
+    m, bat, mot = circuit_moteur()
+    res = resoudre(m, vitesses={mot.id: 12.0 / 0.05})  # k·ω = V
+    assert res.courant(mot.id) == pytest.approx(0.0, abs=1e-9)
+    assert couple(mot, res) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_moteur_en_generatrice_au_dela_de_la_vitesse_a_vide():
+    m, bat, mot = circuit_moteur()
+    res = resoudre(m, vitesses={mot.id: 300.0})        # E = 15 V > 12 V
+    assert res.courant(mot.id) < 0                      # le moteur recharge la batterie
+    assert res.courant(bat.id) < 0
+    assert couple(mot, res) < 0                         # couple de freinage
+
+
+def test_moteur_branche_a_l_envers_tourne_dans_l_autre_sens():
+    m, bat, mot = circuit_moteur(inverse=True)
+    res = resoudre(m)
+    assert res.courant(mot.id) == pytest.approx(-24.0)
+    assert couple(mot, res) < 0
+
+
+def test_moteur_avec_interrupteur_ouvert():
+    m = Montage()
+    bat = batterie_ideale(m)
+    inter = m.ajouter(Interrupteur(ferme=False))
+    mot = m.ajouter(MoteurDC())
+    m.relier(B(bat, "+"), B(inter, "a"))
+    m.relier(B(inter, "b"), B(mot, "+"))
+    m.relier(B(mot, "-"), B(bat, "-"))
+    res = resoudre(m, vitesses={mot.id: 50.0})         # le véhicule roule encore sur sa lancée
+    assert res.valide
+    assert res.courant(mot.id) == pytest.approx(0.0)
+    assert couple(mot, res) == pytest.approx(0.0)
