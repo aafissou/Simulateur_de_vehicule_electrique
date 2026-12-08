@@ -21,6 +21,8 @@ changent immédiatement la façon dont il roule.
 - **Affichage temps réel** : fils colorés et épaissis selon le courant, lampe qui
   s'allume, jauge de batterie, graphiques de vitesse, courant, tension et charge.
 - **Sauvegarde / chargement** en JSON, véhicule d'exemple fourni.
+- **Microcontrôleur programmable en Python** avec capteur de vitesse : démarrage
+  progressif, régulation tout-ou-rien… ou votre propre programme.
 
 | Éditeur | Court-circuit détecté |
 |---|---|
@@ -54,6 +56,35 @@ python main.py vehicules/exemple.json # véhicule d'exemple
 **Lien mécanique** : un moteur entraîne la roue la plus proche si elle est à moins de
 80 px dans le plan de montage. Un châssis et au moins une roue sont nécessaires pour rouler.
 
+## Microcontrôleur programmable
+
+Le composant **contrôleur** (µC + étage de puissance PWM) se place entre la batterie
+(bornes `+`, `−`) et le moteur (bornes `s+`, `s−`). À chaque période, il exécute le
+programme choisi dans le panneau des propriétés, qui renvoie un rapport cyclique `d`
+entre 0 et 1. Le **capteur de vitesse** lui fournit la vitesse mesurée.
+
+Un programme est un simple fichier `programmes/<nom>.py` (relu à chaud s'il est
+modifié pendant la simulation) :
+
+```python
+def commande(entrees, memoire):
+    # entrees : temps, dt, vitesse (m/s ou None sans capteur), consigne (m/s), tension (V)
+    # memoire : dictionnaire conservé entre deux appels
+    if entrees["vitesse"] is None:
+        return 0.0
+    return 1.0 if entrees["vitesse"] < entrees["consigne"] else 0.0
+```
+
+Programmes fournis : `plein_gaz`, `demarrage_progressif` (rampe de 5 s, limite le
+courant d'appel), `tout_ou_rien` (hystérésis autour de la consigne).
+Un programme qui lève une exception affiche un message et met `d = 0`, sans plantage.
+
+Modèle électrique (valeur moyenne d'un hacheur) : `U_sortie = d·U_entrée` et
+`I_entrée = d·I_sortie` (puissance conservée). C'est une source de tension commandée,
+qui reste linéaire dans la MNA. La sortie est unidirectionnelle (diode de roue libre) :
+quand `d = 0`, ou si le moteur tourne plus vite que ce que la sortie impose, elle
+s'ouvre et le véhicule roule en roue libre.
+
 ## Architecture
 
 ```
@@ -64,11 +95,13 @@ simulateur/
   physique.py            Terrain et dynamique longitudinale du véhicule
   simulation.py          Couplage circuit ↔ physique, batterie, historique des mesures
   sauvegarde.py          Format JSON
+  programmes.py          Chargement des programmes des contrôleurs
   editeur.py             Interaction souris : palette, fils, panneau des propriétés
   affichage.py           Rendu pygame : composants, route, graphiques, boutons
   config.py              Disposition de l'écran et couleurs
 tests/                   Tests pytest (calcul, physique, simulation, éditeur, application)
 outils/                  Mesure de performances, captures d'écran, GIF de démonstration
+programmes/              Programmes Python des contrôleurs
 vehicules/exemple.json   Véhicule d'exemple
 ```
 
@@ -104,6 +137,7 @@ V_a − V_b = R·I − E
 | Interrupteur fermé | a → b | 1 mΩ | 0 (ouvert : branche retirée) |
 | Batterie | − → + | R_int | E(charge) |
 | Moteur DC | + → − | R_induit | −k·ω |
+| Contrôleur (sortie) | s− → s+ | 0 | −d·(V₊ − V₋) (source commandée) |
 
 Les branches sans source sont « tamponnées » dans la matrice des conductances `G` ;
 les sources ajoutent une inconnue de courant. On résout `A·x = z` avec

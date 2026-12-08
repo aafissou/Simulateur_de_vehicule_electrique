@@ -22,6 +22,7 @@ import pygame
 
 from . import affichage, config
 from .composants import PALETTE, Borne, Composant, ErreurMontage, Fil, Interrupteur, Montage
+from .programmes import lister_programmes
 
 SEUIL_CLIC = 5          # px : en dessous, un appui-relâché est un clic et non un glissement
 RAYON_PRISE_BORNE = 10  # px : distance de capture d'une borne
@@ -280,7 +281,9 @@ class Editeur:
 # --------------------------------------------------------------------------------------
 
 # Paramètres réglables : type → [(attribut, libellé, unité, pas, minimum, maximum)].
-# Un pas de None indique un booléen (bouton « basculer »).
+# Un pas de None indique un booléen (bouton « basculer ») ; CHOIX_PROGRAMME, une liste
+# de programmes parcourue avec − / +.
+CHOIX_PROGRAMME = "programme"
 PARAMETRES = {
     "batterie": [("tension", "Tension", "V", 1.0, 0.0, 48.0),
                  ("r_interne", "Résistance interne", "Ω", 0.01, 0.0, 1.0),
@@ -296,6 +299,10 @@ PARAMETRES = {
                 ("cx_s", "Cx·S", "m²", 0.05, 0.0, 2.0)],
     "roue": [("rayon", "Rayon", "m", 0.05, 0.1, 0.6),
              ("reduction", "Réduction", "", 1.0, 1.0, 30.0)],
+    "capteur": [("resolution", "Résolution", "m/s", 0.01, 0.01, 1.0)],
+    "controleur": [("programme", "Programme", "", CHOIX_PROGRAMME, None, None),
+                   ("consigne", "Consigne", "m/s", 0.5, 0.0, 15.0),
+                   ("periode", "Période", "s", 0.01, 0.01, 0.5)],
 }
 
 
@@ -306,6 +313,11 @@ def regler(composant: Composant, attribut: str, sens: int) -> None:
             continue
         if pas is None:
             setattr(composant, attr, not getattr(composant, attr))
+        elif pas == CHOIX_PROGRAMME:
+            choix = lister_programmes() or [getattr(composant, attr)]
+            actuel = getattr(composant, attr)
+            i = choix.index(actuel) if actuel in choix else -sens
+            setattr(composant, attr, choix[(i + sens) % len(choix)])
         else:
             valeur = getattr(composant, attr) + sens * pas
             setattr(composant, attr, round(min(maxi, max(mini, valeur)), 6))
@@ -369,6 +381,8 @@ class PanneauProprietes:
                 valeur = getattr(composant, attr)
                 if pas is None:
                     contenu = f"{libelle} : {'oui' if valeur else 'non'}"
+                elif pas == CHOIX_PROGRAMME:
+                    contenu = f"{libelle} : {valeur}"
                 else:
                     contenu = f"{libelle} : {affichage.nombre(valeur, 3)} {unite}"
                 affichage.texte(surface, contenu, (x, y + 3), config.COULEUR_TEXTE, 20)
@@ -377,9 +391,7 @@ class PanneauProprietes:
                 affichage.Bouton(rect, libelle, lambda: None).dessiner(surface, rect.collidepoint(self.editeur.souris))
             y_messages = self.zone.y + 60 + self.HAUTEUR_LIGNE * len(PARAMETRES.get(composant.TYPE, []))
 
-        self._dessiner_messages(surface, simulation.resultat.erreurs,
-                                simulation.resultat.avertissements + simulation.avertissements_mecaniques,
-                                y_messages)
+        self._dessiner_messages(surface, simulation.erreurs, simulation.avertissements, y_messages)
 
     @staticmethod
     def _mesure(composant: Composant, simulation) -> str:
@@ -392,9 +404,15 @@ class PanneauProprietes:
             u = resultat.tension(bornes[0]) - resultat.tension(bornes[1])
         except (KeyError, IndexError):
             return ""
+        if composant.TYPE == "capteur":
+            v = simulation.vitesse_mesuree()
+            return "" if v is None else f"mesure : {affichage.nombre(v, 2)} m/s"
         mesure = f"I = {affichage.nombre(resultat.courant(composant.id), 2)} A   U = {affichage.nombre(abs(u), 2)} V"
         if composant.TYPE == "batterie":
             mesure += f"   charge = {affichage.nombre(100 * simulation.charge(composant), 1)} %"
+        if composant.TYPE == "controleur":
+            d = simulation.commandes.get(composant.id, 0.0)
+            mesure = f"d = {affichage.nombre(100 * d, 0)} %   " + mesure.replace("U =", "U entrée =")
         return mesure
 
     def _dessiner_messages(self, surface: pygame.Surface, erreurs: list[str],

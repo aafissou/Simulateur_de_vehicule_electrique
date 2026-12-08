@@ -11,7 +11,8 @@ import pygame
 
 from . import config
 from .composants import (
-    Batterie, Chassis, Composant, Interrupteur, Lampe, MoteurDC, Resistance, Roue,
+    Batterie, CapteurVitesse, Chassis, Composant, Controleur, Interrupteur, Lampe, MoteurDC,
+    Resistance, Roue,
 )
 
 # --------------------------------------------------------------------------------------
@@ -124,6 +125,10 @@ def etiquette(composant: Composant) -> str:
         return f"{nombre(composant.masse, 0)} kg"
     if isinstance(composant, Roue):
         return f"r={nombre(composant.rayon)} m"
+    if isinstance(composant, Controleur):
+        return composant.programme
+    if isinstance(composant, CapteurVitesse):
+        return "vitesse"
     return ""
 
 
@@ -229,6 +234,13 @@ def _symbole(surface, composant, rect, couleur) -> None:
         pygame.draw.lines(surface, couleur, False, points, 2)
     elif isinstance(composant, Chassis):
         texte(surface, "châssis", rect.center, couleur, 20, centre=True)
+    elif isinstance(composant, Controleur):
+        texte(surface, "µC", (cx, cy - 8), couleur, 26, centre=True)
+        texte(surface, "PWM", (cx, cy + 14), couleur, 16, centre=True)
+    elif isinstance(composant, CapteurVitesse):
+        pygame.draw.circle(surface, couleur, (cx - 8, cy), 9, 2)
+        pygame.draw.line(surface, couleur, (cx - 8, cy), (cx - 2, cy - 6), 2)
+        texte(surface, "v", (cx + 12, cy), couleur, 22, centre=True)
     else:
         texte(surface, composant.TYPE, rect.center, couleur, 18, centre=True)
 

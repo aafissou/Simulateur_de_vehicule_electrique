@@ -165,6 +165,37 @@ class Roue(Composant):
         self.TYPE = "roue"
 
 
+@dataclass
+class CapteurVitesse(Composant):
+    """Capteur de vitesse du véhicule (codeur sur une roue), lu par les contrôleurs.
+
+    Liaison logique : tout contrôleur du montage reçoit sa mesure, sans fil à tirer.
+    """
+
+    resolution: float = 0.05       # m/s (la mesure est arrondie à ce pas)
+
+    def __post_init__(self) -> None:
+        self.TYPE = "capteur"
+
+
+@dataclass
+class Controleur(Composant):
+    """Microcontrôleur et étage de puissance PWM (modèle en valeur moyenne).
+
+    Bornes d'alimentation « + » et « − », bornes de sortie « s+ » et « s− ».
+    Le programme Python choisi calcule le rapport cyclique d ∈ [0, 1] :
+    U_sortie = d · U_entrée, et le courant d'entrée vaut d · I_sortie.
+    """
+
+    programme: str = "demarrage_progressif"   # fichier programmes/<nom>.py
+    consigne: float = 4.0                      # m/s, transmise au programme
+    periode: float = 0.02                      # s, période d'exécution du programme
+
+    def __post_init__(self) -> None:
+        self.NOMS_BORNES = ("+", "-", "s+", "s-")
+        self.TYPE = "controleur"
+
+
 # Palette : type → classe. Sert à l'éditeur et à la sauvegarde.
 PALETTE: dict[str, type[Composant]] = {
     "batterie": Batterie,
@@ -174,6 +205,8 @@ PALETTE: dict[str, type[Composant]] = {
     "resistance": Resistance,
     "chassis": Chassis,
     "roue": Roue,
+    "capteur": CapteurVitesse,
+    "controleur": Controleur,
 }
 
 

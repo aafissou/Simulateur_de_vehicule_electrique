@@ -9,6 +9,9 @@
   5. chaque batterie perd la charge I·dt (ou la regagne si le moteur freine en
      génératrice). Vide, sa tension tombe à 0 et le véhicule s'arrête.
 
+Avant le calcul du circuit, chaque contrôleur exécute son programme (à sa période) :
+il lit le capteur de vitesse et fixe son rapport cyclique d.
+
 Lien mécanique : un moteur entraîne une roue s'il est posé à moins de
 `DISTANCE_LIEN_MECANIQUE` pixels d'elle dans l'éditeur.
 
@@ -21,8 +24,11 @@ import math
 from collections import deque
 
 from .circuit import ResultatCircuit, couple, resoudre
-from .composants import Batterie, Borne, Montage, MoteurDC, Roue
+from pathlib import Path
+
+from .composants import Batterie, Borne, CapteurVitesse, Controleur, Montage, MoteurDC, Roue
 from .physique import ParametresVehicule, Terrain, Vehicule
+from .programmes import DOSSIER_PROGRAMMES, ErreurProgramme, charger_programme
 
 DT = 1.0 / 120.0                  # s, pas de temps de la simulation
 DISTANCE_LIEN_MECANIQUE = 80.0    # px, distance max moteur ↔ roue pour un lien mécanique
@@ -46,9 +52,11 @@ def roues_liees(montage: Montage) -> dict[int, Roue | None]:
 class Simulation:
     """État complet d'une simulation : montage, véhicule, terrain et temps écoulé."""
 
-    def __init__(self, montage: Montage, terrain: Terrain | None = None) -> None:
+    def __init__(self, montage: Montage, terrain: Terrain | None = None,
+                 dossier_programmes: Path = DOSSIER_PROGRAMMES) -> None:
         self.montage = montage
         self.terrain = terrain or Terrain()
+        self.dossier_programmes = dossier_programmes
         self.reinitialiser()
 
     # ---- Initialisation --------------------------------------------------------------
@@ -61,7 +69,13 @@ class Simulation:
         self.liens = roues_liees(self.montage)
         self.omega_libre: dict[int, float] = {}      # moteurs sans roue : vitesse propre
         self.charges: dict[int, float] = {b.id: 1.0 for b in self.montage.de_type(Batterie)}
-        self.resultat: ResultatCircuit = resoudre(self.montage, self.vitesses_moteurs(), self.charges)
+        # Contrôleurs : rapport cyclique, mémoire du programme, instant du dernier appel
+        self.commandes: dict[int, float] = {}
+        self.memoires: dict[int, dict] = {}
+        self.derniere_execution: dict[int, float] = {}
+        self.erreurs_programmes: dict[int, str] = {}
+        self.resultat: ResultatCircuit = resoudre(self.montage, self.vitesses_moteurs(),
+                                                  self.charges, self.commandes)
         self.avertissements_mecaniques = self._diagnostic_mecanique()
 
     def relire_montage(self) -> None:
@@ -79,13 +93,18 @@ class Simulation:
         self.charges = {i: self.charges.get(i, 1.0) for i in ids_batteries}
         ids_moteurs = {m.id for m in self.montage.de_type(MoteurDC)}
         self.omega_libre = {i: w for i, w in self.omega_libre.items() if i in ids_moteurs}
+        ids_controleurs = {c.id for c in self.montage.de_type(Controleur)}
+        for etat in (self.commandes, self.memoires, self.derniere_execution, self.erreurs_programmes):
+            for i in list(etat):
+                if i not in ids_controleurs:
+                    del etat[i]
         self.avertissements_mecaniques = self._diagnostic_mecanique()
         self.actualiser_circuit()
 
     def actualiser_circuit(self) -> None:
         """Recalcule le circuit dans l'état actuel, sans faire avancer le temps
         (utile à l'arrêt, par exemple quand on bascule un interrupteur)."""
-        self.resultat = resoudre(self.montage, self.vitesses_moteurs(), self.charges)
+        self.resultat = resoudre(self.montage, self.vitesses_moteurs(), self.charges, self.commandes)
 
     def _diagnostic_mecanique(self) -> list[str]:
         messages = []
@@ -95,6 +114,8 @@ class Simulation:
             if self.liens.get(moteur.id) is None:
                 messages.append(f"{moteur.libelle} n'entraîne aucune roue : "
                                 f"rapprochez-le d'une roue.")
+        if self.montage.de_type(Controleur) and not self.montage.de_type(CapteurVitesse):
+            messages.append("Aucun capteur de vitesse : les contrôleurs reçoivent vitesse = None.")
         return messages
 
     # ---- Accès -----------------------------------------------------------------------
@@ -120,15 +141,69 @@ class Simulation:
         return self.vehicule.etat.x if self.vehicule else 0.0
 
     @property
+    def erreurs(self) -> list[str]:
+        """Erreurs du circuit et des programmes des contrôleurs."""
+        return self.resultat.erreurs + list(self.erreurs_programmes.values())
+
+    @property
+    def avertissements(self) -> list[str]:
+        return self.resultat.avertissements + self.avertissements_mecaniques
+
+    @property
     def messages(self) -> list[str]:
-        """Erreurs du circuit, puis avertissements électriques et mécaniques."""
-        return self.resultat.erreurs + self.resultat.avertissements + self.avertissements_mecaniques
+        """Erreurs, puis avertissements électriques et mécaniques."""
+        return self.erreurs + self.avertissements
+
+    def vitesse_mesuree(self) -> float | None:
+        """Mesure du capteur de vitesse (arrondie à sa résolution), None sans capteur."""
+        capteurs = self.montage.de_type(CapteurVitesse)
+        if not capteurs:
+            return None
+        resolution = capteurs[0].resolution
+        v = self.vitesse
+        return round(v / resolution) * resolution if resolution > 0 else v
 
     # ---- Intégration -----------------------------------------------------------------
 
+    def _executer_controleurs(self) -> None:
+        """Exécute le programme de chaque contrôleur dont la période est écoulée."""
+        for ctrl in self.montage.de_type(Controleur):
+            dernier = self.derniere_execution.get(ctrl.id)
+            if dernier is not None and self.temps - dernier < ctrl.periode - 1e-12:
+                continue
+            try:
+                tension = (self.resultat.tension(Borne(ctrl.id, "+"))
+                           - self.resultat.tension(Borne(ctrl.id, "-")))
+            except (KeyError, IndexError):
+                tension = 0.0
+            entrees = {
+                "temps": self.temps,
+                "dt": self.temps - dernier if dernier is not None else 0.0,
+                "vitesse": self.vitesse_mesuree(),
+                "consigne": ctrl.consigne,
+                "tension": tension,
+            }
+            try:
+                fonction = charger_programme(ctrl.programme, self.dossier_programmes)
+                d = float(fonction(entrees, self.memoires.setdefault(ctrl.id, {})))
+                if d != d:                      # NaN
+                    raise ValueError("le programme a renvoyé NaN")
+                self.commandes[ctrl.id] = min(1.0, max(0.0, d))
+                self.erreurs_programmes.pop(ctrl.id, None)
+            except ErreurProgramme as erreur:
+                self.commandes[ctrl.id] = 0.0
+                self.erreurs_programmes[ctrl.id] = f"{ctrl.libelle} : {erreur}"
+            except Exception as erreur:  # noqa: BLE001 — un programme utilisateur peut tout lever
+                self.commandes[ctrl.id] = 0.0
+                self.erreurs_programmes[ctrl.id] = (
+                    f"{ctrl.libelle} : erreur dans « {ctrl.programme} » : "
+                    f"{type(erreur).__name__} : {erreur}")
+            self.derniere_execution[ctrl.id] = self.temps
+
     def pas(self, dt: float = DT) -> None:
         """Un pas de temps couplé circuit → physique."""
-        self.resultat = resoudre(self.montage, self.vitesses_moteurs(), self.charges)
+        self._executer_controleurs()
+        self.resultat = resoudre(self.montage, self.vitesses_moteurs(), self.charges, self.commandes)
 
         # Couple transmis aux roues, ramené à la roue de référence du véhicule.
         force_totale = 0.0

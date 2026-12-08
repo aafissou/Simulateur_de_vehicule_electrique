@@ -81,6 +81,16 @@ m · dv/dt = F_motrice − m·g·(Crr·cos θ + sin θ) − ½·ρ·Cx·S·v²
   *erreur* (résultat non valide) ; borne libre, circuit ouvert et batterie vide sont des
   *avertissements*. Dans tous les cas la simulation continue sans exception.
 
+- **Contrôleur (F15)** : modèle en valeur moyenne d'un hacheur à diode de roue libre.
+  Source de tension commandée `V_s+ − V_s− = d·(V_+ − V_−)` qui tire `d·I` sur son
+  alimentation. Sortie unidirectionnelle : si le calcul donne un courant de sortie
+  négatif, on refait le calcul avec la sortie ouverte (au plus une fois par contrôleur).
+  À `d = 0`, la sortie est ouverte : roue libre, pas de freinage brutal.
+- **Capteur de vitesse** : liaison logique (pas de fil) ; tous les contrôleurs lisent le
+  premier capteur du montage. Sans capteur, ils reçoivent `vitesse = None`.
+- **Programmes** : fichiers Python de `programmes/`, exécutés sans bac à sable (ce sont
+  les programmes de l'utilisateur) ; toute exception est rattrapée et affichée.
+
 ## 5. Organisation du code
 
 Package `simulateur/` avec les modules du cahier des charges, plus deux modules

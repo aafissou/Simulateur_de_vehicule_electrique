@@ -19,7 +19,7 @@ def test_bornes_par_type():
 
 def test_palette_complete():
     assert set(PALETTE) == {"batterie", "interrupteur", "moteur", "lampe",
-                            "resistance", "chassis", "roue"}
+                            "resistance", "chassis", "roue", "capteur", "controleur"}
     for nom, classe in PALETTE.items():
         assert classe().TYPE == nom
 

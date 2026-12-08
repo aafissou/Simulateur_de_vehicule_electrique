@@ -16,7 +16,13 @@ Principe
    - moteur DC (a = « + », b = « − ») : R = résistance d'induit, E = −k·ω (la force
      contre-électromotrice s'oppose au courant). `I > 0` : le moteur entraîne dans le
      sens positif. La vitesse ω est fournie par la physique : pour un pas de temps
-     donné, elle est connue, donc le circuit reste linéaire.
+     donné, elle est connue, donc le circuit reste linéaire ;
+   - contrôleur PWM (a = « s− », b = « s+ ») : source de tension commandée
+     V_s+ − V_s− = d·(V_+ − V_−), qui tire d·I sur son alimentation (conservation de la
+     puissance). Le rapport cyclique d est connu pendant le pas : système linéaire.
+     La sortie est unidirectionnelle (hacheur à diode de roue libre) : elle ne peut que
+     fournir du courant. Si le calcul donne I < 0, ou si d = 0, la sortie est ouverte
+     et le moteur tourne en roue libre.
 3. Les branches sans source (E = 0, R > 0) sont « tamponnées » directement dans la
    matrice des conductances G. Les autres ajoutent une inconnue de courant (MNA).
 4. On résout le système linéaire A·x = z avec numpy.
@@ -30,7 +36,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .composants import Batterie, Borne, Composant, Interrupteur, Lampe, Montage, MoteurDC, Resistance
+from .composants import (
+    Batterie, Borne, Composant, Controleur, Interrupteur, Lampe, Montage, MoteurDC, Resistance,
+)
 
 # Résistance d'un interrupteur fermé (Ω). Ouvert, il est simplement retiré du circuit.
 R_INTERRUPTEUR_FERME = 1e-3
@@ -85,13 +93,25 @@ def construire_noeuds(montage: Montage) -> dict[Borne, int]:
 
 @dataclass
 class Branche:
-    """Branche de Thévenin entre les nœuds `a` et `b` : V_a − V_b = R·I − E."""
+    """Branche entre les nœuds `a` et `b` : V_a − V_b = R·I − E − gain·(V_cp − V_cm).
+
+    Le dernier terme n'existe que pour une source commandée (contrôleur) : la tension
+    de la branche dépend alors de la tension entre les nœuds de commande `cp` et `cm`,
+    et la branche tire le courant gain·I entre ces deux nœuds.
+    """
 
     id_composant: int
     a: int
     b: int
     resistance: float
     fem: float = 0.0
+    gain: float = 0.0
+    cp: int | None = None
+    cm: int | None = None
+
+    @property
+    def avec_inconnue_de_courant(self) -> bool:
+        return self.fem != 0.0 or self.resistance <= 0.0 or self.cp is not None
 
 
 # État de charge en dessous duquel la tension s'effondre jusqu'à 0 (batterie vide).
@@ -111,13 +131,22 @@ def fem_batterie(batterie: Batterie, charge: float = 1.0) -> float:
 
 def branche_du_composant(composant: Composant, noeud_de_borne: dict[Borne, int],
                          vitesses: dict[int, float] | None = None,
-                         charges: dict[int, float] | None = None) -> Branche | None:
+                         charges: dict[int, float] | None = None,
+                         commandes: dict[int, float] | None = None,
+                         bloques: set[int] | frozenset = frozenset()) -> Branche | None:
     """Traduit un composant en branche électrique (None si non modélisé).
 
     `vitesses` : vitesse angulaire (rad/s) de chaque moteur, indexée par son id.
     `charges` : état de charge (0 à 1) de chaque batterie ; absent = pleine.
+    `commandes` : rapport cyclique (0 à 1) de chaque contrôleur ; absent = 0.
+    `bloques` : contrôleurs dont la sortie est ouverte (elle devrait absorber du courant).
     """
     n = {b.nom: noeud_de_borne[b] for b in composant.bornes}
+    if isinstance(composant, Controleur):
+        d = min(1.0, max(0.0, (commandes or {}).get(composant.id, 0.0)))
+        if d <= 0.0 or composant.id in bloques:
+            return None
+        return Branche(composant.id, n["s-"], n["s+"], 0.0, 0.0, gain=d, cp=n["+"], cm=n["-"])
     if isinstance(composant, MoteurDC):
         omega = (vitesses or {}).get(composant.id, 0.0)
         return Branche(composant.id, n["+"], n["-"], composant.r_induit, -composant.k * omega)
@@ -158,6 +187,7 @@ class ResultatCircuit:
     noeud_de_borne: dict[Borne, int] = field(default_factory=dict)
     tensions_noeuds: np.ndarray = field(default_factory=lambda: np.zeros(0))
     courants: dict[int, float] = field(default_factory=dict)  # id composant → I (a → b)
+    commandes: dict[int, float] = field(default_factory=dict)  # id contrôleur → d
     erreurs: list[str] = field(default_factory=list)
     avertissements: list[str] = field(default_factory=list)
 
@@ -224,7 +254,7 @@ def resoudre_branches(branches: list[Branche], nb_noeuds: int,
     for noeud in range(nb_noeuds):
         if noeud not in masses:
             index_noeud[noeud] = len(index_noeud)
-    branches_mna = [br for br in branches if br.fem != 0.0 or br.resistance <= 0.0]
+    branches_mna = [br for br in branches if br.avec_inconnue_de_courant]
     ids_mna = {br.id_composant for br in branches_mna}
     nb_v = len(index_noeud)
     taille = nb_v + len(branches_mna)
@@ -257,9 +287,18 @@ def resoudre_branches(branches: list[Branche], nb_noeuds: int,
         if ib is not None:
             A[ib, ligne] -= 1.0
             A[ligne, ib] -= 1.0
-        # Équation de branche : V_a − V_b − R·I = −E
+        # Équation de branche : V_a − V_b − R·I + gain·(V_cp − V_cm) = −E
         A[ligne, ligne] -= br.resistance
         z[ligne] = -br.fem
+        if br.cp is not None:
+            icp, icm = index_noeud.get(br.cp), index_noeud.get(br.cm)
+            # Source commandée : terme de tension, et courant gain·I tiré de cp vers cm.
+            if icp is not None:
+                A[ligne, icp] += br.gain
+                A[icp, ligne] += br.gain
+            if icm is not None:
+                A[ligne, icm] -= br.gain
+                A[icm, ligne] -= br.gain
 
     if taille > 0 and np.linalg.cond(A) > CONDITIONNEMENT_MAX:
         raise np.linalg.LinAlgError("système mal conditionné")
@@ -308,6 +347,9 @@ def courant_entrant(composant: Composant, nom_borne: str, resultat: ResultatCirc
         return {"+": i, "-": -i}[nom_borne]
     if isinstance(composant, (Resistance, Lampe, Interrupteur)):
         return {"a": i, "b": -i}[nom_borne]
+    if isinstance(composant, Controleur):
+        d = min(1.0, max(0.0, resultat.commandes.get(composant.id, 0.0)))
+        return {"s-": i, "s+": -i, "+": d * i, "-": -d * i}[nom_borne]
     return 0.0
 
 
@@ -358,18 +400,20 @@ def bornes_libres(montage: Montage) -> list[Borne]:
 
 
 def resoudre(montage: Montage, vitesses: dict[int, float] | None = None,
-             charges: dict[int, float] | None = None) -> ResultatCircuit:
+             charges: dict[int, float] | None = None,
+             commandes: dict[int, float] | None = None) -> ResultatCircuit:
     """Calcule tensions et courants du montage et produit les diagnostics.
 
     `vitesses` : vitesse angulaire (rad/s) de chaque moteur (id → ω). Absent = moteur
     à l'arrêt.
     `charges` : état de charge de chaque batterie (id → 0..1). Absent = pleine.
+    `commandes` : rapport cyclique de chaque contrôleur (id → 0..1). Absent = 0.
 
     Ne lève jamais d'exception de calcul : en cas de problème, le résultat contient
     un message d'erreur clair et des courants nuls.
     """
     noeud_de_borne = construire_noeuds(montage)
-    resultat = ResultatCircuit(noeud_de_borne=noeud_de_borne)
+    resultat = ResultatCircuit(noeud_de_borne=noeud_de_borne, commandes=dict(commandes or {}))
     nb_noeuds = len(set(noeud_de_borne.values()))
     resultat.tensions_noeuds = np.zeros(nb_noeuds)
 
@@ -382,32 +426,53 @@ def resoudre(montage: Montage, vitesses: dict[int, float] | None = None,
     if nb_noeuds == 0:
         return resultat
 
-    branches = [br for c in montage.composants.values()
-                if (br := branche_du_composant(c, noeud_de_borne, vitesses, charges)) is not None]
-
-    # Court-circuit franc d'une source idéale : ses deux bornes sur le même nœud,
-    # sans résistance interne. Le système n'a alors pas de solution.
-    for br in branches:
-        if br.fem != 0.0 and br.resistance <= 0.0 and br.a == br.b:
+    # Sortie d'un contrôleur court-circuitée, quel que soit son rapport cyclique.
+    controleurs = montage.de_type(Controleur)
+    for ctrl in controleurs:
+        if noeud_de_borne[Borne(ctrl.id, "s+")] == noeud_de_borne[Borne(ctrl.id, "s-")]:
             resultat.erreurs.append(
-                f"Court-circuit : les bornes de {montage.composants[br.id_composant].libelle} "
-                f"sont reliées directement.")
-    if resultat.erreurs:
-        return resultat
+                f"Court-circuit : les bornes de sortie de {ctrl.libelle} sont reliées directement.")
 
-    composantes = composantes_connexes(branches, nb_noeuds)
-    masses = choisir_masses(montage, noeud_de_borne, composantes)
+    # Résolution ; on recommence en ouvrant la sortie des contrôleurs qui devraient
+    # absorber du courant (au plus une fois par contrôleur).
+    bloques: set[int] = set()
+    for _ in range(len(controleurs) + 1):
+        branches = [br for c in montage.composants.values()
+                    if (br := branche_du_composant(c, noeud_de_borne, vitesses, charges,
+                                                   commandes, bloques)) is not None]
 
-    try:
-        potentiels, courants = resoudre_branches(branches, nb_noeuds, masses)
-    except np.linalg.LinAlgError:
-        resultat.erreurs.append(
-            "Circuit impossible à calculer : vérifiez qu'aucune boucle n'est formée "
-            "uniquement de sources ou de fils.")
-        return resultat
+        # Court-circuit franc d'une source idéale : ses deux bornes sur le même nœud,
+        # sans résistance interne. Le système n'a alors pas de solution.
+        for br in branches:
+            if br.fem != 0.0 and br.resistance <= 0.0 and br.a == br.b:
+                resultat.erreurs.append(
+                    f"Court-circuit : les bornes de {montage.composants[br.id_composant].libelle} "
+                    f"sont reliées directement.")
+        if resultat.erreurs:
+            return resultat
+
+        composantes = composantes_connexes(branches, nb_noeuds)
+        masses = choisir_masses(montage, noeud_de_borne, composantes)
+
+        try:
+            potentiels, courants = resoudre_branches(branches, nb_noeuds, masses)
+        except np.linalg.LinAlgError:
+            resultat.erreurs.append(
+                "Circuit impossible à calculer : vérifiez qu'aucune boucle n'est formée "
+                "uniquement de sources ou de fils.")
+            return resultat
+
+        a_bloquer = {c.id for c in controleurs
+                     if c.id not in bloques and courants.get(c.id, 0.0) < -COURANT_NUL}
+        if not a_bloquer:
+            break
+        bloques |= a_bloquer
 
     resultat.tensions_noeuds = potentiels
     resultat.courants = courants
+    # Un contrôleur qui coupe sa sortie explique qu'une batterie ne débite rien.
+    sortie_coupee = any(c.id in bloques or (commandes or {}).get(c.id, 0.0) <= 0.0
+                        for c in controleurs)
 
     # Diagnostics sur chaque batterie.
     for batterie in montage.de_type(Batterie):
@@ -423,7 +488,7 @@ def resoudre(montage: Montage, vitesses: dict[int, float] | None = None,
             intensite = f"{abs(courant):.1f}".replace(".", ",")
             resultat.erreurs.append(
                 f"Court-circuit : {batterie.libelle} débite {intensite} A sans charge suffisante.")
-        elif branchee and abs(courant) < COURANT_NUL:
+        elif branchee and abs(courant) < COURANT_NUL and not sortie_coupee:
             resultat.avertissements.append(
                 f"Circuit ouvert : {batterie.libelle} ne débite aucun courant.")
     return resultat
