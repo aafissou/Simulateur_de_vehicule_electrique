@@ -5,6 +5,7 @@ import pytest
 
 import main
 from simulateur.composants import Batterie, Borne, Chassis, Interrupteur, Montage, MoteurDC, Roue
+from simulateur.editeur import PARAMETRES, regler
 
 
 def vehicule():
@@ -68,3 +69,43 @@ def test_reglage_de_la_pente_et_des_bosses(app):
 
 def test_boucle_complete():
     main.Application(vehicule()).executer(nb_images_max=5)
+
+
+# ---- Panneau des propriétés ------------------------------------------------------------
+
+
+def test_regler_un_parametre_dans_ses_bornes():
+    bat = Batterie(tension=12.0)
+    regler(bat, "tension", +1)
+    assert bat.tension == 13.0
+    for _ in range(100):
+        regler(bat, "tension", +1)
+    assert bat.tension == 48.0
+    inter = Interrupteur(ferme=False)
+    regler(inter, "ferme", 0)
+    assert inter.ferme
+
+
+def test_tous_les_parametres_existent():
+    from simulateur.composants import PALETTE
+    for type_, parametres in PARAMETRES.items():
+        composant = PALETTE[type_]()
+        for attr, *_ in parametres:
+            assert hasattr(composant, attr), (type_, attr)
+
+
+def test_clic_sur_plus_dans_le_panneau(app):
+    bat = app.montage.de_type(Batterie)[0]
+    app.editeur.selection = bat
+    rect, attr, sens = [c for c in app.panneau._rects_commandes(bat) if c[1] == "tension" and c[2] == 1][0]
+    app.gerer_evenement(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=rect.center, button=1))
+    assert bat.tension == 13.0
+    avancer(app, 2)
+
+
+def test_affichage_avec_court_circuit(app):
+    bat = app.montage.de_type(Batterie)[0]
+    app.montage.relier(Borne(bat.id, "+"), Borne(bat.id, "-"))
+    app.editeur.structure_modifiee = True
+    avancer(app, 2)
+    assert any("Court-circuit" in e for e in app.simulation.resultat.erreurs)

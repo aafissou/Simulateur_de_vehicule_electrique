@@ -87,6 +87,21 @@ def texte(surface: pygame.Surface, contenu: str, pos: tuple[float, float],
     return rect
 
 
+def couper(contenu: str, largeur_max: int, taille_pt: int = 20) -> list[str]:
+    """Découpe un texte en lignes qui tiennent dans `largeur_max` pixels."""
+    lignes, courante = [], ""
+    for mot in contenu.split():
+        essai = f"{courante} {mot}".strip()
+        if police(taille_pt).size(essai)[0] <= largeur_max or not courante:
+            courante = essai
+        else:
+            lignes.append(courante)
+            courante = mot
+    if courante:
+        lignes.append(courante)
+    return lignes
+
+
 def nombre(valeur: float, decimales: int = 2) -> str:
     """Nombre au format français (virgule décimale), sans zéros inutiles."""
     s = f"{valeur:.{decimales}f}"
@@ -117,8 +132,12 @@ def etiquette(composant: Composant) -> str:
 # --------------------------------------------------------------------------------------
 
 def dessiner_composant(surface: pygame.Surface, composant: Composant,
-                       selectionne: bool = False, luminosite: float = 0.0) -> None:
-    """Dessine un composant avec son symbole, son étiquette et ses bornes."""
+                       selectionne: bool = False, luminosite: float = 0.0,
+                       charge: float | None = None) -> None:
+    """Dessine un composant avec son symbole, son étiquette et ses bornes.
+
+    `luminosite` (0 à 1) : éclat d'une lampe. `charge` (0 à 1) : jauge d'une batterie.
+    """
     rect = rect_composant(composant)
     couleur = config.COULEURS_COMPOSANTS.get(composant.TYPE, (120, 120, 120))
     cx, cy = rect.center
@@ -145,6 +164,13 @@ def dessiner_composant(surface: pygame.Surface, composant: Composant,
         pygame.draw.rect(surface, couleur, rect, 2, border_radius=8)
         _symbole(surface, composant, rect, couleur)
 
+    if charge is not None:
+        jauge = pygame.Rect(rect.x + 8, rect.y - 9, rect.width - 16, 5)
+        pygame.draw.rect(surface, config.COULEUR_BORD, jauge)
+        couleur_jauge = config.COULEUR_OK if charge > 0.3 else (
+            config.COULEUR_AVERTISSEMENT if charge > 0.1 else config.COULEUR_ERREUR)
+        pygame.draw.rect(surface, couleur_jauge, (jauge.x, jauge.y, round(jauge.width * charge), jauge.height))
+
     if selectionne:
         pygame.draw.rect(surface, config.COULEUR_SELECTION, rect.inflate(8, 8), 2, border_radius=10)
 
@@ -164,7 +190,7 @@ def dessiner_fil(surface: pygame.Surface, a: tuple[float, float], b: tuple[float
                  courant: float = 0.0, selectionne: bool = False) -> None:
     """Fil droit entre deux points ; plus épais et coloré quand un courant le parcourt."""
     if abs(courant) > 1e-3:
-        intensite = min(1.0, 0.3 + abs(courant) / 30)
+        intensite = min(1.0, 0.55 + abs(courant) / 20)
         couleur = _melange(config.COULEUR_FIL, config.COULEUR_COURANT, intensite)
     else:
         couleur = config.COULEUR_FIL

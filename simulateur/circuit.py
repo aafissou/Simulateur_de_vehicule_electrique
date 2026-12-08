@@ -299,6 +299,58 @@ def luminosite(lampe: Lampe, resultat: ResultatCircuit) -> float:
     return min(1.0, puissance(lampe, resultat) / lampe.puissance_nominale)
 
 
+def courant_entrant(composant: Composant, nom_borne: str, resultat: ResultatCircuit) -> float:
+    """Courant (A) qui entre dans le composant par la borne donnée (venant des fils)."""
+    i = resultat.courant(composant.id)
+    if isinstance(composant, Batterie):
+        return {"-": i, "+": -i}[nom_borne]
+    if isinstance(composant, MoteurDC):
+        return {"+": i, "-": -i}[nom_borne]
+    if isinstance(composant, (Resistance, Lampe, Interrupteur)):
+        return {"a": i, "b": -i}[nom_borne]
+    return 0.0
+
+
+def courants_fils(montage: Montage, resultat: ResultatCircuit) -> list[float]:
+    """Courant dans chaque fil (même ordre que `montage.fils`), orienté de `a` vers `b`.
+
+    Les fils sont idéaux : le calcul MNA ne donne que le courant des composants. Dans
+    chaque nœud, on cherche donc les courants des fils qui respectent la loi des nœuds
+    à chaque borne (B·f = courants entrant dans les composants, B matrice d'incidence).
+    S'il y a des boucles de fils, la solution n'est pas unique : on prend celle de norme
+    minimale (moindres carrés), qui répartit le courant entre les chemins parallèles.
+    """
+    resultats = [0.0] * len(montage.fils)
+    if not resultat.courants:
+        return resultats
+
+    # Courant demandé par chaque borne au réseau de fils.
+    demande = {}
+    for composant in montage.composants.values():
+        for borne in composant.bornes:
+            demande[borne] = courant_entrant(composant, borne.nom, resultat)
+
+    # Regroupement des fils par nœud.
+    fils_par_noeud: dict[int, list[int]] = {}
+    for i, fil in enumerate(montage.fils):
+        fils_par_noeud.setdefault(resultat.noeud_de_borne[fil.a], []).append(i)
+
+    for indices in fils_par_noeud.values():
+        bornes = sorted({b for i in indices for b in (montage.fils[i].a, montage.fils[i].b)},
+                        key=str)
+        ligne = {b: k for k, b in enumerate(bornes)}
+        B = np.zeros((len(bornes), len(indices)))
+        for j, i in enumerate(indices):
+            fil = montage.fils[i]
+            B[ligne[fil.a], j] -= 1.0     # le courant quitte la borne a par le fil...
+            B[ligne[fil.b], j] += 1.0     # ... et arrive à la borne b
+        d = np.array([demande.get(b, 0.0) for b in bornes])
+        f, *_ = np.linalg.lstsq(B, d, rcond=None)
+        for j, i in enumerate(indices):
+            resultats[i] = float(f[j])
+    return resultats
+
+
 def bornes_libres(montage: Montage) -> list[Borne]:
     """Bornes électriques auxquelles aucun fil n'est relié."""
     reliees = {f.a for f in montage.fils} | {f.b for f in montage.fils}

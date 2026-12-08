@@ -2,7 +2,7 @@
 
 import pytest
 
-from simulateur.circuit import couple, fem_batterie, luminosite, puissance, resoudre
+from simulateur.circuit import couple, courants_fils, fem_batterie, luminosite, puissance, resoudre
 from simulateur.composants import (
     Batterie, Borne, Interrupteur, Lampe, Montage, MoteurDC, Resistance,
 )
@@ -365,3 +365,38 @@ def test_batterie_vide_ne_debite_plus():
     assert res.valide
     assert res.courant(r.id) == pytest.approx(0.0)
     assert any("Batterie vide" in msg for msg in res.avertissements)
+
+
+# ------------------------------------------------------------------------------------
+# Courant dans les fils (affichage)
+# ------------------------------------------------------------------------------------
+
+
+def test_courant_dans_les_fils_d_une_boucle_simple():
+    m = Montage()
+    bat = batterie_ideale(m)
+    r = m.ajouter(Resistance(resistance=6.0))
+    m.relier(B(bat, "+"), B(r, "a"))
+    m.relier(B(r, "b"), B(bat, "-"))
+    courants = courants_fils(m, resoudre(m))
+    assert [abs(c) for c in courants] == pytest.approx([2.0, 2.0])
+    assert courants[0] == pytest.approx(2.0)      # de « + » vers la résistance
+
+
+def test_courant_dans_les_fils_en_parallele():
+    m = Montage()
+    bat = batterie_ideale(m)
+    r1 = m.ajouter(Resistance(resistance=12.0))
+    r2 = m.ajouter(Resistance(resistance=6.0))
+    f1 = m.relier(B(bat, "+"), B(r1, "a"))
+    f2 = m.relier(B(r1, "a"), B(r2, "a"))         # en chaîne : 3 A puis 2 A
+    m.relier(B(r1, "b"), B(bat, "-"))
+    m.relier(B(r2, "b"), B(bat, "-"))
+    courants = courants_fils(m, resoudre(m))
+    assert courants[m.fils.index(f1)] == pytest.approx(3.0)
+    assert courants[m.fils.index(f2)] == pytest.approx(2.0)
+
+
+def test_pas_de_courant_dans_les_fils_si_circuit_ouvert():
+    m, bat, inter, lampe = circuit_batterie_interrupteur_lampe(ferme=False)
+    assert courants_fils(m, resoudre(m)) == pytest.approx([0.0, 0.0, 0.0])

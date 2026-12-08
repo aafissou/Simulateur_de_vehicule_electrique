@@ -237,11 +237,13 @@ class Editeur:
     # ---- Dessin ----------------------------------------------------------------------
 
     def dessiner(self, surface: pygame.Surface, luminosites: dict[int, float] | None = None,
-                 courants_fils: list[float] | None = None) -> None:
+                 courants_fils: list[float] | None = None,
+                 charges: dict[int, float] | None = None) -> None:
         """Dessine la palette et le plan de montage.
 
         `luminosites` : id de lampe → luminosité (0 à 1).
         `courants_fils` : intensité dans chaque fil (même ordre que `montage.fils`).
+        `charges` : id de batterie → état de charge (0 à 1).
         """
         affichage.dessiner_palette(surface, self.types_palette)
         affichage.dessiner_zone(surface, self.zone, "Plan de montage")
@@ -259,7 +261,8 @@ class Editeur:
         for composant in self.montage.composants.values():
             if composant is not self.glisse:
                 affichage.dessiner_composant(surface, composant, composant is self.selection,
-                                             (luminosites or {}).get(composant.id, 0.0))
+                                             (luminosites or {}).get(composant.id, 0.0),
+                                             (charges or {}).get(composant.id))
         survol = self.borne_sous(self.souris) if self.glisse is None else None
         if survol is not None:
             affichage.dessiner_borne(surface, self.position_borne(survol), survol.nom, survolee=True)
@@ -270,3 +273,147 @@ class Editeur:
         surface.set_clip(ancien_clip)
         if self.glisse is not None:  # le composant déplacé est dessiné par-dessus tout
             affichage.dessiner_composant(surface, self.glisse, True)
+
+
+# --------------------------------------------------------------------------------------
+# Panneau des propriétés
+# --------------------------------------------------------------------------------------
+
+# Paramètres réglables : type → [(attribut, libellé, unité, pas, minimum, maximum)].
+# Un pas de None indique un booléen (bouton « basculer »).
+PARAMETRES = {
+    "batterie": [("tension", "Tension", "V", 1.0, 0.0, 48.0),
+                 ("r_interne", "Résistance interne", "Ω", 0.01, 0.0, 1.0),
+                 ("capacite_ah", "Capacité", "A·h", 0.05, 0.01, 10.0)],
+    "interrupteur": [("ferme", "Fermé", "", None, None, None)],
+    "resistance": [("resistance", "Résistance", "Ω", 1.0, 1.0, 1000.0)],
+    "lampe": [("resistance", "Résistance", "Ω", 1.0, 1.0, 100.0),
+              ("puissance_nominale", "Puissance nominale", "W", 1.0, 1.0, 100.0)],
+    "moteur": [("r_induit", "Résistance d'induit", "Ω", 0.05, 0.05, 5.0),
+               ("k", "Constante k", "V·s/rad", 0.005, 0.005, 0.5)],
+    "chassis": [("masse", "Masse", "kg", 5.0, 10.0, 500.0),
+                ("crr", "Coeff. roulement", "", 0.001, 0.0, 0.1),
+                ("cx_s", "Cx·S", "m²", 0.05, 0.0, 2.0)],
+    "roue": [("rayon", "Rayon", "m", 0.05, 0.1, 0.6),
+             ("reduction", "Réduction", "", 1.0, 1.0, 30.0)],
+}
+
+
+def regler(composant: Composant, attribut: str, sens: int) -> None:
+    """Augmente (sens = +1) ou diminue (sens = −1) un paramètre d'un pas, dans ses bornes."""
+    for attr, _, _, pas, mini, maxi in PARAMETRES.get(composant.TYPE, []):
+        if attr != attribut:
+            continue
+        if pas is None:
+            setattr(composant, attr, not getattr(composant, attr))
+        else:
+            valeur = getattr(composant, attr) + sens * pas
+            setattr(composant, attr, round(min(maxi, max(mini, valeur)), 6))
+        return
+    raise KeyError(f"Paramètre {attribut} inconnu pour {composant.TYPE}")
+
+
+class PanneauProprietes:
+    """Affiche et règle les paramètres du composant sélectionné, puis les messages."""
+
+    HAUTEUR_LIGNE = 30
+
+    def __init__(self, editeur: Editeur) -> None:
+        self.editeur = editeur
+        self.zone = pygame.Rect(config.ZONE_PANNEAU)
+        self.commandes: list[tuple[pygame.Rect, str, int]] = []   # (rect, attribut, sens)
+
+    def _lignes(self, composant: Composant):
+        y = self.zone.y + 52
+        for attr, libelle, unite, pas, _, _ in PARAMETRES.get(composant.TYPE, []):
+            yield y, attr, libelle, unite, pas
+            y += self.HAUTEUR_LIGNE
+
+    def _rects_commandes(self, composant: Composant) -> list[tuple[pygame.Rect, str, int]]:
+        commandes = []
+        droite = self.zone.right - 10
+        for y, attr, _, _, pas in self._lignes(composant):
+            if pas is None:
+                commandes.append((pygame.Rect(droite - 90, y - 2, 90, 24), attr, 0))
+            else:
+                commandes.append((pygame.Rect(droite - 56, y - 2, 26, 24), attr, -1))
+                commandes.append((pygame.Rect(droite - 26, y - 2, 26, 24), attr, +1))
+        return commandes
+
+    def gerer_evenement(self, ev: pygame.event.Event) -> bool:
+        composant = self.editeur.selection
+        if composant is None or ev.type != pygame.MOUSEBUTTONDOWN or ev.button != 1:
+            return False
+        for rect, attr, sens in self._rects_commandes(composant):
+            if rect.collidepoint(ev.pos):
+                regler(composant, attr, sens)
+                self.editeur.structure_modifiee = True
+                return True
+        return False
+
+    def dessiner(self, surface: pygame.Surface, simulation) -> None:
+        affichage.dessiner_zone(surface, self.zone)
+        x = self.zone.x + 10
+        composant = self.editeur.selection
+        if composant is None:
+            affichage.texte(surface, "Sélectionnez un composant pour le régler.",
+                            (x, self.zone.y + 10), config.COULEUR_TEXTE_DISCRET, 20)
+            y_messages = self.zone.y + 50
+        else:
+            affichage.texte(surface, composant.libelle.capitalize(), (x, self.zone.y + 10),
+                            config.COULEUR_TEXTE, 24)
+            mesure = self._mesure(composant, simulation)
+            if mesure:
+                affichage.texte(surface, mesure, (x, self.zone.y + 32), config.COULEUR_COURANT, 18)
+            for y, attr, libelle, unite, pas in self._lignes(composant):
+                valeur = getattr(composant, attr)
+                if pas is None:
+                    contenu = f"{libelle} : {'oui' if valeur else 'non'}"
+                else:
+                    contenu = f"{libelle} : {affichage.nombre(valeur, 3)} {unite}"
+                affichage.texte(surface, contenu, (x, y + 3), config.COULEUR_TEXTE, 20)
+            for rect, _, sens in self._rects_commandes(composant):
+                libelle = {-1: "−", 1: "+", 0: "Basculer"}[sens]
+                affichage.Bouton(rect, libelle, lambda: None).dessiner(surface, rect.collidepoint(self.editeur.souris))
+            y_messages = self.zone.y + 60 + self.HAUTEUR_LIGNE * len(PARAMETRES.get(composant.TYPE, []))
+
+        self._dessiner_messages(surface, simulation.resultat.erreurs,
+                                simulation.resultat.avertissements + simulation.avertissements_mecaniques,
+                                y_messages)
+
+    @staticmethod
+    def _mesure(composant: Composant, simulation) -> str:
+        """Mesures en direct du composant sélectionné (courant, tension, charge)."""
+        resultat = simulation.resultat
+        if not composant.est_electrique:
+            return ""
+        bornes = composant.bornes
+        try:
+            u = resultat.tension(bornes[0]) - resultat.tension(bornes[1])
+        except (KeyError, IndexError):
+            return ""
+        mesure = f"I = {affichage.nombre(resultat.courant(composant.id), 2)} A   U = {affichage.nombre(abs(u), 2)} V"
+        if composant.TYPE == "batterie":
+            mesure += f"   charge = {affichage.nombre(100 * simulation.charge(composant), 1)} %"
+        return mesure
+
+    def _dessiner_messages(self, surface: pygame.Surface, erreurs: list[str],
+                           avertissements: list[str], y: int) -> None:
+        """Erreurs en rouge, puis avertissements en orange."""
+        x = self.zone.x + 10
+        pygame.draw.line(surface, config.COULEUR_BORD, (self.zone.x, y - 6), (self.zone.right, y - 6))
+        messages = erreurs + avertissements
+        if not messages:
+            affichage.texte(surface, "Circuit correct.", (x, y), config.COULEUR_OK, 20)
+            return
+        nb_erreurs = len(erreurs)
+        for i, message in enumerate(messages):
+            if y > self.zone.bottom - 20:
+                affichage.texte(surface, "…", (x, y), config.COULEUR_TEXTE_DISCRET, 20)
+                break
+            couleur = config.COULEUR_ERREUR if i < nb_erreurs else config.COULEUR_AVERTISSEMENT
+            for ligne in affichage.couper(message, self.zone.width - 20, 18):
+                affichage.texte(surface, ligne, (x, y), couleur, 18)
+                y += 17
+            y += 4
+

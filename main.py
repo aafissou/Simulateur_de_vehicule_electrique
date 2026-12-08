@@ -9,8 +9,9 @@ Organisation de l'écran (voir `config.py`) :
 import pygame
 
 from simulateur import affichage, config
-from simulateur.composants import Montage
-from simulateur.editeur import Editeur
+from simulateur.circuit import courants_fils, luminosite
+from simulateur.composants import Batterie, Lampe, Montage
+from simulateur.editeur import Editeur, PanneauProprietes
 from simulateur.physique import Terrain
 from simulateur.simulation import Simulation
 
@@ -26,6 +27,7 @@ class Application:
         self.montage = montage or Montage()
         self.simulation = Simulation(self.montage, terrain or Terrain())
         self.editeur = Editeur(self.montage)
+        self.panneau = PanneauProprietes(self.editeur)
         self.en_marche = False
         self.en_cours = True
         self.souris = (0, 0)
@@ -86,6 +88,8 @@ class Application:
         if ev.type == pygame.KEYDOWN and ev.key == pygame.K_SPACE:
             self.en_marche = not self.en_marche
             return
+        if self.panneau.gerer_evenement(ev):
+            return
         self.editeur.gerer_evenement(ev)
 
     def mettre_a_jour(self, dt: float) -> None:
@@ -105,8 +109,11 @@ class Application:
         etat = "EN MARCHE" if self.en_marche else "ARRÊT"
         affichage.texte(self.ecran, etat, (config.LARGEUR_FENETRE - 120, 14),
                         config.COULEUR_OK if self.en_marche else config.COULEUR_TEXTE_DISCRET, 22)
-        self.editeur.dessiner(self.ecran)
-        affichage.dessiner_zone(self.ecran, config.ZONE_PANNEAU, "Propriétés et messages")
+        resultat = self.simulation.resultat
+        luminosites = {l.id: luminosite(l, resultat) for l in self.montage.de_type(Lampe)}
+        charges = {b.id: self.simulation.charge(b) for b in self.montage.de_type(Batterie)}
+        self.editeur.dessiner(self.ecran, luminosites, courants_fils(self.montage, resultat), charges)
+        self.panneau.dessiner(self.ecran, self.simulation)
         affichage.dessiner_route(self.ecran, config.ZONE_ROUTE, self.simulation)
         affichage.dessiner_zone(self.ecran, config.ZONE_GRAPHES, "Graphiques")
         pygame.display.flip()
